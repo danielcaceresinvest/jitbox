@@ -53,7 +53,7 @@ change() {
   change src/auth/deep/session.ts
   run --separate-stderr bash "$ROUTE"
   [ "$output" = "runner=hosted" ]
-  [[ "$stderr" == *"src/auth/*"* ]]
+  [[ "$stderr" == *"src/auth/*"* ]] || false
 }
 
 @test "a fork never runs on your machine, even without hosted minutes" {
@@ -106,7 +106,7 @@ change() {
   PR_HEAD_SHA="$(git rev-parse HEAD)"
   run --separate-stderr bash "$ROUTE"
   [ "$output" = "runner=hosted" ]
-  [[ "$stderr" == *"cannot compare"* ]]
+  [[ "$stderr" == *"cannot compare"* ]] || false
 }
 
 @test "bad input fails" {

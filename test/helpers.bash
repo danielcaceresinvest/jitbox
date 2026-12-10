@@ -1,3 +1,6 @@
+# Assertions written as [[ ... ]] end in "|| false": bash 3.2 does not stop
+# a test on a failing [[ ]] that is not the test's last command.
+#
 # Shared setup: a fake docker and gh first in PATH, a state folder and a
 # config path of their own, and the host name fixed to "box".
 JITBOX="$BATS_TEST_DIRNAME/../bin/jitbox"

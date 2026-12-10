@@ -34,10 +34,10 @@ teardown() {
   unset JITBOX_REPO
   run "$JITBOX" version
   [ "$status" -eq 0 ]
-  [[ "$output" =~ ^jitbox\ [0-9]+\.[0-9]+\.[0-9]+$ ]]
+  [[ "$output" =~ ^jitbox\ [0-9]+\.[0-9]+\.[0-9]+$ ]] || false
   run "$JITBOX" help
   [ "$status" -eq 0 ]
-  [[ "$output" == *"jitbox start"* ]]
+  [[ "$output" == *"jitbox start"* ]] || false
 }
 
 @test "an unknown command exits 64" {
@@ -49,7 +49,7 @@ teardown() {
   unset JITBOX_REPO
   run "$JITBOX" status
   [ "$status" -eq 78 ]
-  [[ "$output" == *"JITBOX_REPO"* ]]
+  [[ "$output" == *"JITBOX_REPO"* ]] || false
 }
 
 @test "a malformed JITBOX_REPO is refused" {
@@ -89,7 +89,7 @@ teardown() {
 @test "start refuses a public repository before building anything" {
   FAKE_VISIBILITY=public run "$JITBOX" start
   [ "$status" -eq 78 ]
-  [[ "$output" == *"public"* ]]
+  [[ "$output" == *"public"* ]] || false
   [ ! -f "$FAKE/build-args" ]
   [ -z "$(lines nohup-calls)" ]
 }
@@ -98,7 +98,7 @@ teardown() {
   cp "$FAKE/nohup" "$FAKE/bin/"
   FAKE_NCPU=4 JITBOX_INSTANCES=3 run "$JITBOX" start
   [ "$status" -eq 1 ]
-  [[ "$output" == *"CPUs 4-5"* ]]
+  [[ "$output" == *"CPUs 4-5"* ]] || false
   [ -z "$(lines nohup-calls)" ]
   [ ! -f "$FAKE/build-args" ]
 }
@@ -107,7 +107,7 @@ teardown() {
   cp "$FAKE/nohup" "$FAKE/bin/"
   FAKE_NCPU=4 JITBOX_CPUS_1=5,2 run "$JITBOX" start 1
   [ "$status" -eq 1 ]
-  [[ "$output" == *"CPUs 5,2"* ]]
+  [[ "$output" == *"CPUs 5,2"* ]] || false
 }
 
 @test "start: builds the image, locks down the state folder, launches the supervisor" {
@@ -119,15 +119,16 @@ teardown() {
   grep -qx 'RUNNER_IMAGE=ghcr.io/actions/actions-runner:9.9.9' "$FAKE/build-args"
   # shellcheck disable=SC2012 # one known folder
   [ "$(ls -ld "$FAKE/state" | cut -c 1-10)" = "drwx------" ]
-  [[ "$(sed -n 1p "$FAKE/nohup-calls")" == *"/bin/jitbox _loop 1 box" ]]
-  [[ "$(sed -n 2p "$FAKE/nohup-calls")" == *"/bin/jitbox _loop 2 box" ]]
-  [[ "$output" == *"Instance 2 running"*"CPUs 2-3"* ]]
+  # nohup also launches caffeinate on macOS, in the background: no fixed order.
+  grep -qE '/bin/jitbox _loop 1 box$' "$FAKE/nohup-calls"
+  grep -qE '/bin/jitbox _loop 2 box$' "$FAKE/nohup-calls"
+  [[ "$output" == *"Instance 2 running"*"CPUs 2-3"* ]] || false
 }
 
 @test "start says so when Docker is down" {
   FAKE_DOCKER_DOWN=1 run "$JITBOX" start
   [ "$status" -eq 69 ]
-  [[ "$output" == *"Docker"* ]]
+  [[ "$output" == *"Docker"* ]] || false
 }
 
 @test "one round: pinned CPUs, memory, process cap and no host socket" {
@@ -137,7 +138,7 @@ teardown() {
   [ "$(arg_after run-args --memory)" = "6g" ]
   [ "$(arg_after run-args --memory-swap)" = "6g" ]
   [ "$(arg_after run-args --pids-limit)" = "32768" ]
-  [[ "$(arg_after run-args --name)" =~ ^jitbox-box-2-[0-9]{8}-[0-9]{6}$ ]]
+  [[ "$(arg_after run-args --name)" =~ ^jitbox-box-2-[0-9]{8}-[0-9]{6}$ ]] || false
   grep -qx -- --privileged "$FAKE/run-args"
   run ! grep -q -- --sysctl "$FAKE/run-args"
   run ! grep -q docker.sock "$FAKE/run-args"
@@ -179,7 +180,7 @@ teardown() {
 @test "the supervisor stops, without registering, if the repository is public" {
   FAKE_VISIBILITY=public run "$JITBOX" _loop 1 box
   [ "$status" -eq 78 ]
-  [[ "$output" == *"public"* ]]
+  [[ "$output" == *"public"* ]] || false
   [ ! -f "$FAKE/jit-args" ]
   [ ! -f "$FAKE/run-args" ]
 }
@@ -282,8 +283,8 @@ EOF
   cp "$FAKE/jitbox-fast" "$FAKE/fast/bin/jitbox"
   chmod +x "$FAKE/fast/bin/jitbox"
   run "$FAKE/fast/bin/jitbox" stop 1
-  [[ "$output" == *"was killed"* ]]
-  [[ "$output" != *"still has a supervisor"* ]]
+  [[ "$output" == *"was killed"* ]] || false
+  [[ "$output" != *"still has a supervisor"* ]] || false
   [ "$status" -eq 0 ]
   run ! kill -0 "$first"
   [ -z "$(pgrep -f 'jitbox _loop 1 box$' || :)" ]
@@ -296,7 +297,7 @@ EOF
   wait_for run.pid
   run "$JITBOX" stop 1
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Instance 1 stopped (PID $first)"* ]]
+  [[ "$output" == *"Instance 1 stopped (PID $first)"* ]] || false
   run ! kill -0 "$first"
   grep -qx 77 "$FAKE/deleted"
 }
@@ -305,7 +306,7 @@ EOF
   FAKE_GH_LIST_ERROR=1 run "$JITBOX" stop
   [ "$status" -eq 0 ]
   [ -z "$(lines deleted)" ]
-  [[ "$output" != *"removing idle runner"* ]]
+  [[ "$output" != *"removing idle runner"* ]] || false
 }
 
 @test "instance numbers with leading zeros are refused" {
@@ -319,14 +320,14 @@ EOF
   # shellcheck disable=SC2088 # jitbox expands it, not the shell
   JITBOX_STATE='~/jb' run "$JITBOX" config
   [ "$status" -eq 0 ]
-  [[ "$output" == *"state:            $FAKE/jb"* ]]
+  [[ "$output" == *"state:            $FAKE/jb"* ]] || false
   JITBOX_STATE=relative/dir run "$JITBOX" config
   [ "$status" -eq 78 ]
 }
 
 @test "the architecture label comes from Docker" {
   run "$JITBOX" config
-  [[ "$output" == *"labels:           self-hosted linux arm64 jitbox jitbox-box"* ]]
+  [[ "$output" == *"labels:           self-hosted linux arm64 jitbox jitbox-box"* ]] || false
 }
 
 @test "shm size goes to docker run when set" {
@@ -343,14 +344,15 @@ export JITBOX_PIDS='500'
 JITBOX_STATE=/x/\$(touch $FAKE/pwned)
 PATH=/nowhere
 EOF
+  unset JITBOX_STATE
   JITBOX_INSTANCES=3 run "$JITBOX" config
   [ ! -e "$FAKE/pwned" ]
-  [[ "$output" == *"memory:           4g per container"* ]]
-  [[ "$output" == *"instances:        3"* ]]
-  [[ "$output" == *"pids:             500 per container"* ]]
+  [[ "$output" == *"memory:           4g per container"* ]] || false
+  [[ "$output" == *"instances:        3"* ]] || false
+  [[ "$output" == *"pids:             500 per container"* ]] || false
   # shellcheck disable=SC2016 # the literal text is the point
-  [[ "$output" == *'state:            /x/$(touch'* ]]
-  [[ "$output" == *"PATH=/nowhere"* || "$output" == *"line"*"ignored"* ]]
+  [[ "$output" == *'state:            /x/$(touch'* ]] || false
+  [[ "$output" == *"PATH=/nowhere"* || "$output" == *"line"*"ignored"* ]] || false
 }
 
 @test "config file: a value that fails validation is refused" {
@@ -358,7 +360,7 @@ EOF
   echo 'JITBOX_LABELS=$(touch /tmp/x)' > "$FAKE/config"
   run "$JITBOX" config
   [ "$status" -eq 78 ]
-  [[ "$output" == *"JITBOX_LABELS"* ]]
+  [[ "$output" == *"JITBOX_LABELS"* ]] || false
 }
 
 @test "invalid sizes are refused" {
@@ -388,11 +390,11 @@ EOF
   chmod +x "$FAKE/hn/hostname" "$FAKE/hn/scutil"
   unset JITBOX_NAME
   FAKE_HOST=Daniels-MacBook-Pro PATH="$FAKE/hn:$PATH" run "$JITBOX" config
-  [[ "$output" == *"name:             daniels-macbook-pro"$'\n'* ]]
+  [[ "$output" == *"name:             daniels-macbook-pro"$'\n'* ]] || false
   a="$(FAKE_HOST=Daniels-MacBook-Pro-Max-2 PATH="$FAKE/hn:$PATH" "$JITBOX" config | sed -nE 's/^name: +//p')"
   b="$(FAKE_HOST=Daniels-MacBook-Pro-Max-3 PATH="$FAKE/hn:$PATH" "$JITBOX" config | sed -nE 's/^name: +//p')"
   [ "$a" != "$b" ]
-  [[ "$a" =~ ^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$ ]]
+  [[ "$a" =~ ^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$ ]] || false
 }
 
 @test "the default name comes from the host name, made safe" {
@@ -400,7 +402,7 @@ EOF
   run "$JITBOX" config
   [ "$status" -eq 0 ]
   name="$(sed -nE 's/^name: +//p' <<< "$output")"
-  [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$ ]]
+  [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$ ]] || false
 }
 
 @test "check-update: 0 when current, 1 when behind" {
@@ -408,7 +410,7 @@ EOF
   [ "$status" -eq 0 ]
   FAKE_LATEST=v2.340.0 JITBOX_RUNNER_IMAGE=ghcr.io/actions/actions-runner:2.339.0 run "$JITBOX" check-update
   [ "$status" -eq 1 ]
-  [[ "$output" == *"2.340.0"* ]]
+  [[ "$output" == *"2.340.0"* ]] || false
 }
 
 @test "check-update reads the version pinned in the Dockerfile" {
@@ -426,27 +428,27 @@ EOF
 @test "doctor fails on a public repository and on a session that is not admin" {
   FAKE_VISIBILITY=public run "$JITBOX" doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *"FAIL"*"public"* ]]
+  [[ "$output" == *"FAIL"*"public"* ]] || false
   FAKE_ADMIN=false run "$JITBOX" doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *"not admin"* ]]
+  [[ "$output" == *"not admin"* ]] || false
 }
 
 @test "doctor passes on a sane setup" {
   run "$JITBOX" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" != *"FAIL"* ]]
+  [[ "$output" != *"FAIL"* ]] || false
 }
 
 @test "doctor fails when instances need more CPUs than Docker has" {
   FAKE_NCPU=4 JITBOX_INSTANCES=3 run "$JITBOX" doctor
   [ "$status" -eq 1 ]
-  [[ "$output" == *"need 6 CPUs"* ]]
+  [[ "$output" == *"need 6 CPUs"* ]] || false
 }
 
 @test "a symlinked jitbox still finds its image folder" {
   ln -s "$JITBOX" "$FAKE/bin/jitbox-link"
   run "$FAKE/bin/jitbox-link" config
   [ "$status" -eq 0 ]
-  [[ "$output" == *"runner image:     ghcr.io/actions/actions-runner:"* ]]
+  [[ "$output" == *"runner image:     ghcr.io/actions/actions-runner:"* ]] || false
 }

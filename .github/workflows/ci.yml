@@ -38,7 +38,10 @@ jobs:
         run: bats test/
 
   macos-bash-3:
-    # jitbox must run on the bash 3.2 that ships with macOS.
+    # jitbox must run on the bash 3.2 that ships with macOS. macOS minutes
+    # count ten times in private repositories, so this job waits until the
+    # repository is public; run `bats test/` on a Mac meanwhile.
+    if: ${{ !github.event.repository.private }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:

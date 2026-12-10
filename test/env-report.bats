@@ -17,15 +17,15 @@ teardown() {
 @test "with no requirements it prints and passes" {
   run bash "$REPORT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"time zone:"* ]]
-  [[ "$output" == *"case-sensitive:"* ]]
+  [[ "$output" == *"time zone:"* ]] || false
+  [[ "$output" == *"case-sensitive:"* ]] || false
   [ -z "$(ls -A "$WORK")" ]
 }
 
 @test "a time zone requirement fails on another time zone" {
   TZ=Europe/Madrid JITBOX_REQUIRE_TIMEZONE=UTC run bash "$REPORT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"TZ is «Europe/Madrid», expected «UTC»"* ]]
+  [[ "$output" == *"TZ is «Europe/Madrid», expected «UTC»"* ]] || false
   TZ=UTC JITBOX_REQUIRE_TIMEZONE=UTC run bash "$REPORT"
   [ "$status" -eq 0 ]
 }
@@ -33,17 +33,17 @@ teardown() {
 @test "a format string in a requirement is printed, not interpreted" {
   TZ=UTC JITBOX_REQUIRE_TIMEZONE='%s%n' run bash "$REPORT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"expected «%s%n»"* ]]
+  [[ "$output" == *"expected «%s%n»"* ]] || false
 }
 
 @test "an unwritable workspace makes case sensitivity unknown, never true" {
   GITHUB_WORKSPACE=/nonexistent/dir JITBOX_REQUIRE_CASE_SENSITIVE=true run bash "$REPORT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"unknown"* ]]
+  [[ "$output" == *"unknown"* ]] || false
 }
 
 @test "a locale requirement checks LANG and LC_ALL" {
   LANG=C.UTF-8 LC_ALL=POSIX JITBOX_REQUIRE_LOCALE=C.UTF-8 run bash "$REPORT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"LC_ALL is «POSIX»"* ]]
+  [[ "$output" == *"LC_ALL is «POSIX»"* ]] || false
 }
