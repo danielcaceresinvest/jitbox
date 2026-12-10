@@ -1,0 +1,90 @@
+# jitbox's own CI. It runs only on GitHub-hosted runners: never point a public
+# repository's workflows at a self-hosted runner (docs/security.md).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install shellcheck, shfmt and bats
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck shfmt bats
+          shellcheck --version | head -2; shfmt --version; bats --version
+      - name: shellcheck
+        run: |
+          shellcheck -x bin/jitbox image/entrypoint.sh env-report/env-report.sh \
+            examples/route/route.sh scripts/*.sh test/fakes/*
+          shellcheck -s bash test/*.bats test/helpers.bash
+      - name: shfmt
+        run: shfmt -i 2 -ci -sr -d bin image env-report examples scripts test/fakes test/helpers.bash
+      - name: bats
+        run: bats test/
+
+  macos-bash-3:
+    # jitbox must run on the bash 3.2 that ships with macOS.
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: brew install bats-core
+      - name: bats with /bin/bash
+        env:
+          JITBOX_TEST_BASH: /bin/bash
+        run: |
+          /bin/bash --version | head -1
+          bats test/
+
+  image:
+    # Build the runner image and check it. arm64 runners are free for public
+    # repositories only, so a private copy builds on x64 alone.
+    strategy:
+      matrix:
+        os: ${{ fromJSON(github.event.repository.private && '["ubuntu-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: docker build -t jitbox-runner:ci image
+      - name: dockerd starts inside
+        run: |
+          docker run --rm --privileged jitbox-runner:ci docker info --format 'dockerd inside: {{.ServerVersion}} {{.Architecture}}'
+      - name: Runner version matches the pin
+        run: |
+          pinned="$(sed -nE 's/^ARG RUNNER_IMAGE=ghcr.io\/actions\/actions-runner:([0-9.]+)@.*/\1/p' image/Dockerfile)"
+          inside="$(docker run --rm --user runner --entrypoint /home/runner/config.sh jitbox-runner:ci --version | grep -xE '[0-9]+\.[0-9]+\.[0-9]+')"
+          echo "pinned $pinned, inside $inside"
+          test -n "$pinned"
+          test "$pinned" = "$inside"
+      - name: Locale and open files as on ubuntu-latest
+        run: |
+          # The entrypoint starts the runner with runuser; check the same path.
+          out="$(docker run --rm --entrypoint bash jitbox-runner:ci -c 'echo "$LANG"; runuser -u runner -- bash -c "ulimit -Hn; ulimit -Sn"')"
+          echo "$out"
+          test "$out" = "$(printf 'C.UTF-8\n65536\n65536')"
+      - name: An empty JIT configuration is refused
+        run: |
+          status=0
+          echo '' | docker run -i --rm --privileged jitbox-runner:ci || status=$?
+          test "$status" -eq 64

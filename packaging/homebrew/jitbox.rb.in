@@ -1,0 +1,40 @@
+# Homebrew formula template. scripts/release.sh fills in the version and the
+# sha256; the result goes to Formula/jitbox.rb in the tap repository.
+class Jitbox < Formula
+  desc "Ephemeral just-in-time GitHub Actions runners in Docker on your Mac"
+  homepage "https://github.com/danielcaceresinvest/jitbox"
+  url "https://github.com/danielcaceresinvest/jitbox/releases/download/v@VERSION@/jitbox-@VERSION@.tar.gz"
+  sha256 "@SHA256@"
+  license "MIT"
+
+  depends_on "gh"
+
+  def install
+    libexec.install "bin", "image", "env-report", "examples", "docs"
+    bin.write_exec_script libexec/"bin/jitbox"
+  end
+
+  def caveats
+    <<~EOS
+      jitbox needs Docker Desktop (or another Docker engine), which Homebrew
+      formulae cannot depend on:
+        brew install --cask docker
+
+      Then point it at a PRIVATE repository you administer and check the setup:
+        mkdir -p ~/.config/jitbox
+        echo 'JITBOX_REPO=owner/repo' >> ~/.config/jitbox/config
+        jitbox doctor
+        jitbox start
+
+      jitbox refuses public repositories. Read the security notes first:
+        #{opt_libexec}/docs/security.md
+    EOS
+  end
+
+  test do
+    assert_match "jitbox #{version}", shell_output("#{bin}/jitbox version")
+    (testpath/"config").write "JITBOX_REPO=octo/app\nJITBOX_NAME=test\n"
+    ENV["JITBOX_CONFIG"] = testpath/"config"
+    assert_match "repo:             octo/app", shell_output("#{bin}/jitbox config")
+  end
+end

@@ -1,0 +1,64 @@
+# Example workflow: a small `route` job decides where the real job runs.
+# Copy to .github/workflows/ci.yml, together with route.sh as
+# .github/jitbox-route.sh and an optional .github/jitbox-hosted-paths.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables):
+# - JITBOX_HOSTED_AVAILABLE: set to "false" when your GitHub-hosted minutes run
+#   out; everything then runs on jitbox (except pull requests from forks).
+# - JITBOX_DEFAULT_RUNNER: "self-hosted" (default) or "hosted".
+# The label `ci-hosted` on a pull request sends it to GitHub-hosted runners.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  route:
+    # route itself runs on GitHub while minutes last, and on jitbox when not.
+    # Pull requests from forks always stay on GitHub.
+    runs-on: ${{ (vars.JITBOX_HOSTED_AVAILABLE != 'false' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON('["self-hosted","linux","jitbox"]') }}
+    timeout-minutes: 2
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: route
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          HOSTED_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci-hosted') }}
+          HOSTED_AVAILABLE: ${{ vars.JITBOX_HOSTED_AVAILABLE }}
+          DEFAULT_RUNNER: ${{ vars.JITBOX_DEFAULT_RUNNER }}
+        run: bash .github/jitbox-route.sh >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: route
+    runs-on: ${{ needs.route.outputs.runner == 'self-hosted' && fromJSON('["self-hosted","linux","jitbox"]') || 'ubuntu-latest' }}
+    # Same locale and time zone on both kinds of runner.
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: danielcaceresinvest/jitbox/env-report@v0.1.0
+        with:
+          require-locale: C.UTF-8
+          require-timezone: UTC
+          require-case-sensitive: 'true'
+      - run: echo "your build and tests here"

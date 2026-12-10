@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Fake docker for the tests: records every call in $FAKE/calls. `ps` filters
+# $FAKE/containers with the name filter (a regular expression, as in docker);
+# `rm` records the removed name; `run` records its arguments and standard
+# input, then waits like a runner until `stop` kills it.
+echo "docker $*" >> "$FAKE/calls"
+case "$1" in
+  info)
+    [[ -z "${FAKE_DOCKER_DOWN:-}" ]] || exit 1
+    case "${3:-}" in
+      '{{.NCPU}}') echo "${FAKE_NCPU:-10}" ;;
+      '{{.MemTotal}}') echo "${FAKE_MEM:-15000000000}" ;;
+      '{{.Architecture}}') echo aarch64 ;;
+    esac
+    ;;
+  build) printf '%s\n' "$@" > "$FAKE/build-args" ;;
+  ps)
+    filter=''
+    for arg in "$@"; do [[ "$arg" == name=* ]] && filter="${arg#name=}"; done
+    grep -E "$filter" "$FAKE/containers" | while read -r name; do
+      if [[ "$*" == *Status* ]]; then echo "$name  Up 1 minute"; else echo "$name"; fi
+    done
+    ;;
+  rm)
+    echo "${*: -1}" >> "$FAKE/removed"
+    # Removing the running container ends its `docker run`.
+    if [[ -f "$FAKE/run-name" && "$(cat "$FAKE/run-name")" == "${*: -1}" ]]; then
+      kill "$(cat "$FAKE/run.pid")" 2> /dev/null
+    fi
+    ;;
+  run)
+    printf '%s\n' "$@" > "$FAKE/run-args"
+    for ((i = 1; i <= $#; i++)); do
+      [[ "${!i}" == --name ]] && {
+        j=$((i + 1))
+        echo "${!j}" > "$FAKE/run-name"
+      }
+    done
+    cat "$FAKE/run-name" >> "$FAKE/containers"
+    cat > "$FAKE/run-stdin"
+    echo $$ > "$FAKE/run.pid"
+    exec sleep 30
+    ;;
+  stop) kill "$(cat "$FAKE/run.pid")" 2> /dev/null ;;
+esac
+exit 0

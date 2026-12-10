@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Fake nohup for the tests: records what it would start, starts nothing.
+echo "$*" >> "$FAKE/nohup-calls"

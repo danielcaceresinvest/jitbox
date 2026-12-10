@@ -1,0 +1,814 @@
+#!/usr/bin/env bash
+# jitbox: ephemeral, just-in-time GitHub Actions runners in Docker on your Mac.
+#
+# Each instance is a small supervisor. On every round it asks GitHub for a
+# just-in-time (JIT) runner configuration, starts one container with it, waits
+# while that runner takes exactly one job, removes the container and starts
+# over. Docker runs inside the container (no host socket is mounted), so every
+# job starts from a clean machine, as on GitHub-hosted runners.
+#
+# Usage: jitbox help. Works with the bash 3.2 that ships with macOS.
+set -euo pipefail
+
+JITBOX_VERSION='0.1.0'
+MAX_INSTANCES=8
+# If more than this many seconds pass between two looks at the container, the
+# machine slept: the container and its session with GitHub are discarded.
+SLEEP_GAP=60
+
+# Resolve symlinks (for example /opt/homebrew/bin/jitbox) to find the image/
+# folder next to bin/. macOS 3.2-era readlink has no -f.
+SELF="$0"
+while [[ -L "$SELF" ]]; do
+  link_dir="$(cd -P "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  [[ "$SELF" == /* ]] || SELF="$link_dir/$SELF"
+done
+ROOT="$(cd -P "$(dirname "$SELF")/.." && pwd)"
+SELF="$ROOT/bin/jitbox"
+
+log() {
+  printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*"
+}
+
+die() {
+  local code="$1"
+  shift
+  printf 'jitbox: %s\n' "$*" >&2
+  exit "$code"
+}
+
+warn() {
+  printf 'jitbox: %s\n' "$*" >&2
+}
+
+# --- Configuration ---------------------------------------------------------
+#
+# Settings come from JITBOX_* environment variables and, for the ones not set
+# there, from a config file of KEY=value lines (JITBOX_CONFIG, by default
+# ~/.config/jitbox/config). The file is parsed, never sourced: a value such as
+# $(command) stays literal text.
+
+load_config() {
+  local file="${JITBOX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/jitbox/config}"
+  local line key value n=0
+  CONFIG_FILE="$file"
+  [[ -f "$file" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(JITBOX_[A-Z0-9_]+)=(.*)$ ]]; then
+      key="${BASH_REMATCH[2]}"
+      value="${BASH_REMATCH[3]}"
+      if [[ "$value" =~ ^\"(.*)\"[[:space:]]*$ ]] || [[ "$value" =~ ^\'(.*)\'[[:space:]]*$ ]]; then
+        value="${BASH_REMATCH[1]}"
+      fi
+      if [[ "$key" == JITBOX_CONFIG ]]; then
+        warn "$file:$n: JITBOX_CONFIG can only be set in the environment; ignored"
+        continue
+      fi
+      # The environment wins over the file.
+      if [[ -z "${!key+set}" ]]; then
+        printf -v "$key" '%s' "$value"
+        export "${key?}"
+      fi
+    else
+      warn "$file:$n: not a JITBOX_*=value line; ignored"
+    fi
+  done < "$file"
+}
+
+# Strips leading and trailing dashes from $1.
+trim_dashes() {
+  local s="$1"
+  s="${s#"${s%%[!-]*}"}"
+  echo "${s%"${s##*[!-]}"}"
+}
+
+# Lowercase letters, digits and dashes, at most 20 characters: it goes into
+# container names, runner names and a regular expression. On macOS it comes
+# from the LocalHostName, which stays put when the network changes (the plain
+# host name can follow DHCP). A longer name is cut and gets a short hash, so
+# "macbook-pro" and "macbook-pro-2" differ.
+default_name() {
+  local raw name hash
+  raw="$(scutil --get LocalHostName 2> /dev/null || :)"
+  [[ -n "$raw" ]] || raw="$(hostname -s 2> /dev/null || hostname)"
+  name="$(trim_dashes "$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-')")"
+  if ((${#name} > 20)); then
+    hash="$(printf '%s' "$raw" | cksum | awk '{ printf "%06x", $1 % 16777216 }')"
+    name="$(trim_dashes "$(printf '%s' "$name" | cut -c 1-13)")-$hash"
+  fi
+  echo "${name:-host}"
+}
+
+# The runner's architecture label, from Docker (the Mac's own uname says
+# x86_64 under Rosetta). Asked once per run.
+ARCH=''
+default_arch() {
+  if [[ -z "$ARCH" ]]; then
+    ARCH="$(docker info --format '{{.Architecture}}' 2> /dev/null || :)"
+    [[ -n "$ARCH" ]] || ARCH="$(uname -m)"
+    case "$ARCH" in
+      arm64 | aarch64) ARCH=arm64 ;;
+      x86_64 | amd64) ARCH=x64 ;;
+    esac
+  fi
+  echo "$ARCH"
+}
+
+apply_defaults() {
+  REPO="${JITBOX_REPO:-}"
+  NAME="${JITBOX_NAME:-$(default_name)}"
+  INSTANCES="${JITBOX_INSTANCES:-1}"
+  CPUS_PER_INSTANCE="${JITBOX_CPUS_PER_INSTANCE:-2}"
+  MEMORY="${JITBOX_MEMORY:-6g}"
+  # Process cap per container, so a runaway job cannot use up the threads of
+  # the Docker Desktop VM that every other container shares.
+  PIDS="${JITBOX_PIDS:-32768}"
+  RESERVED_PORTS="${JITBOX_RESERVED_PORTS:-}"
+  SHM_SIZE="${JITBOX_SHM_SIZE:-}"
+  # Empty means the default labels, built when needed (they ask Docker).
+  LABELS="${JITBOX_LABELS:-}"
+  RUNNER_GROUP_ID="${JITBOX_RUNNER_GROUP_ID:-1}"
+  RUNNER_IMAGE="${JITBOX_RUNNER_IMAGE:-}"
+  EXTRA_PACKAGES="${JITBOX_EXTRA_PACKAGES:-}"
+  STATE="${JITBOX_STATE:-$HOME/.jitbox}"
+  # shellcheck disable=SC2088 # matching a literal ~/ on purpose
+  case "$STATE" in
+    '~') STATE="$HOME" ;;
+    '~/'*) STATE="$HOME/${STATE#'~/'}" ;;
+  esac
+  IMAGE="${JITBOX_IMAGE:-jitbox-runner:local}"
+  # Every this many 5-second polls, a waiting runner checks the repository's
+  # visibility again (default 60, about 5 minutes; lowered by the tests).
+  RECHECK_POLLS="${JITBOX_RECHECK_POLLS:-60}"
+}
+
+# The labels every runner of this machine registers with.
+labels() {
+  echo "${LABELS:-self-hosted linux $(default_arch) jitbox} jitbox-$NAME"
+}
+
+validate_config() {
+  [[ "$NAME" =~ ^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$ ]] ||
+    die 78 "JITBOX_NAME «${NAME}» must be 1-20 lowercase letters, digits or dashes, not starting or ending with a dash"
+  if [[ ! "$INSTANCES" =~ ^[1-9][0-9]*$ ]] || ((INSTANCES > MAX_INSTANCES)); then
+    die 78 "JITBOX_INSTANCES «${INSTANCES}» must be between 1 and $MAX_INSTANCES"
+  fi
+  [[ "$CPUS_PER_INSTANCE" =~ ^[1-9][0-9]*$ ]] ||
+    die 78 "JITBOX_CPUS_PER_INSTANCE «${CPUS_PER_INSTANCE}» must be a positive number"
+  [[ "$MEMORY" =~ ^[1-9][0-9]*[bkmgBKMG]?$ ]] ||
+    die 78 "JITBOX_MEMORY «${MEMORY}» must look like 6g or 6144m"
+  [[ "$PIDS" =~ ^[1-9][0-9]*$ ]] ||
+    die 78 "JITBOX_PIDS «${PIDS}» must be a positive number"
+  [[ -z "$RESERVED_PORTS" || "$RESERVED_PORTS" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] ||
+    die 78 "JITBOX_RESERVED_PORTS «${RESERVED_PORTS}» must look like 54320-54329 or 8080,9000-9010"
+  [[ "$RUNNER_GROUP_ID" =~ ^[1-9][0-9]*$ ]] ||
+    die 78 "JITBOX_RUNNER_GROUP_ID «${RUNNER_GROUP_ID}» must be a positive number"
+  [[ -z "$SHM_SIZE" || "$SHM_SIZE" =~ ^[1-9][0-9]*[bkmgBKMG]?$ ]] ||
+    die 78 "JITBOX_SHM_SIZE «${SHM_SIZE}» must look like 2g or 512m"
+  if [[ ! "$EXTRA_PACKAGES" =~ ^[A-Za-z0-9.+:=~_[:space:]-]*$ || " $EXTRA_PACKAGES" =~ [[:space:]]- ]]; then
+    die 78 "JITBOX_EXTRA_PACKAGES may only hold apt package names and versions, no options"
+  fi
+  [[ -z "$LABELS" || "$LABELS" =~ ^[A-Za-z0-9._[:space:]-]+$ ]] ||
+    die 78 "JITBOX_LABELS «${LABELS}» may only hold letters, digits, dots, dashes and underscores"
+  [[ "$IMAGE" =~ ^[a-z0-9][a-z0-9._/:@-]*$ ]] ||
+    die 78 "JITBOX_IMAGE «${IMAGE}» is not a Docker image name"
+  [[ -z "$RUNNER_IMAGE" || "$RUNNER_IMAGE" =~ ^[a-z0-9][a-z0-9._/:@-]*$ ]] ||
+    die 78 "JITBOX_RUNNER_IMAGE «${RUNNER_IMAGE}» is not a Docker image name"
+  [[ "$STATE" == /* ]] ||
+    die 78 "JITBOX_STATE «${STATE}» must be an absolute path (or start with ~/)"
+  [[ "$RECHECK_POLLS" =~ ^[1-9][0-9]*$ ]] ||
+    die 78 "JITBOX_RECHECK_POLLS «${RECHECK_POLLS}» must be a positive number"
+}
+
+repo_valid() {
+  [[ "$REPO" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$ && "${REPO#*/}" != . && "${REPO#*/}" != .. ]]
+}
+
+require_repo() {
+  [[ -n "$REPO" ]] ||
+    die 78 "set JITBOX_REPO=owner/repo (environment or $CONFIG_FILE)"
+  repo_valid || die 78 "JITBOX_REPO «${REPO}» must look like owner/repo"
+}
+
+# Exits 64 if $1 is not an instance number.
+check_instance() {
+  if [[ ! "$1" =~ ^[1-9][0-9]*$ ]] || (($1 > MAX_INSTANCES)); then
+    die 64 "instance «$1» does not exist: instances go from 1 to $MAX_INSTANCES"
+  fi
+}
+
+# Sets everything that belongs to instance $1: the prefix and pattern of its
+# container and runner names, its log and its CPUs. An instance only ever
+# stops or removes names that match its own pattern.
+instance() {
+  local var="JITBOX_CPUS_$1" first=$((($1 - 1) * CPUS_PER_INSTANCE))
+  INSTANCE="$1"
+  PREFIX="jitbox-${NAME}-${INSTANCE}-"
+  OURS="^${PREFIX}[0-9]{8}-[0-9]{6}\$"
+  LOG="$STATE/supervisor-$INSTANCE.log"
+  CPUS="${!var:-$first-$((first + CPUS_PER_INSTANCE - 1))}"
+  [[ "$CPUS" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] ||
+    die 78 "$var «${CPUS}» must look like 0-1 or 0,2"
+}
+
+# The highest CPU number in a set such as 0-1 or 5,2.
+max_cpu() {
+  local max=0 n
+  for n in $(printf '%s' "$1" | tr ',-' '  '); do
+    if ((10#$n > max)); then max=$((10#$n)); fi
+  done
+  echo "$max"
+}
+
+# The PIDs of this user's live supervisors for the current instance and name,
+# found by their command line («jitbox _loop N NAME»), so neither a lost PID
+# file nor a second config with another JITBOX_STATE can hide one. Forks of a
+# supervisor share its command line and are left out (their parent matches
+# too), as are PID $1 and its children.
+supervisor_pids() {
+  ps -ww -U "$(id -u)" -o pid=,ppid=,command= 2> /dev/null |
+    awk -v pat="(^|[/ ])jitbox _loop $INSTANCE $NAME\$" -v self="${1:-0}" '
+      { line = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", line) }
+      line ~ pat { parent[$1] = $2 }
+      END { for (p in parent) if (p != self && parent[p] != self && !(parent[p] in parent)) print p }' || :
+}
+
+# The PID of the supervisor of the current instance, if one is alive.
+supervisor_pid() {
+  local pids
+  pids="$(supervisor_pids)"
+  [[ -n "$pids" ]] || return 1
+  echo "${pids%%$'\n'*}"
+}
+
+# The containers of the current instance, running or not.
+our_containers() {
+  docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}}' | grep -E "$OURS" || :
+}
+
+# Removes from GitHub a runner that never took its job. One that did is gone
+# already (JIT runners are ephemeral) and GitHub answers 404: not an error.
+forget_runner() {
+  [[ -n "${1:-}" ]] || return 0
+  gh api -X DELETE "repos/$REPO/actions/runners/$1" --silent > /dev/null 2>&1 || :
+}
+
+# Keeps the logs of the last 30 containers of the instance.
+prune_logs() {
+  # shellcheck disable=SC2012 # the names are ours: letters, digits and dashes
+  ls -1t "$STATE"/"$PREFIX"*.log 2> /dev/null | tail -n +31 | while IFS= read -r old; do
+    rm -f "$old"
+  done || :
+}
+
+# Removes what an unfinished round left behind (supervisor killed, Docker
+# restarted, machine asleep): the containers of this instance and its idle
+# runners on GitHub. Called before registering a new runner, so none of them
+# is the current one, and busy runners are never touched.
+clean_leftovers() {
+  local name id
+  for name in $(our_containers); do
+    log "removing $name, left over from an earlier round"
+    docker rm -f -v "$name" > /dev/null 2>&1 || :
+  done
+  # On an HTTP error gh prints the error body to stdout and exits non-zero:
+  # only a successful answer counts, and only numeric ids.
+  if ! ids="$(gh api "repos/$REPO/actions/runners" --paginate \
+    --jq ".runners[] | select(.name | test(\"$OURS\")) | select(.busy | not) | .id" \
+    2> /dev/null)"; then
+    log 'cannot list the runners on GitHub; idle leftovers stay until the next round'
+    return 0
+  fi
+  for id in $ids; do
+    [[ "$id" =~ ^[0-9]+$ ]] || continue
+    log "removing idle runner $id from GitHub, left over from an earlier round"
+    forget_runner "$id"
+  done
+}
+
+# Prints the repository's visibility; fails if GitHub cannot be asked.
+repo_visibility() {
+  gh api "repos/$REPO" --jq '.visibility' 2> /dev/null
+}
+
+# Only private and internal repositories are served. Anything else (public,
+# or an answer jitbox does not understand) is refused: fail closed.
+repo_allowed() {
+  [[ "$1" == private || "$1" == internal ]]
+}
+
+not_allowed_message() {
+  echo "$REPO is «${1:-unknown}», not private or internal. Self-hosted runners must never serve public repositories: a pull request from a fork could run its code on this machine, in a privileged container. See docs/security.md."
+}
+
+# --- The supervisor --------------------------------------------------------
+
+current=''
+current_id=''
+
+on_term() {
+  trap - TERM INT
+  if [[ -n "$current" ]]; then
+    log "stopping $current"
+    docker stop -t 30 "$current" > /dev/null 2>&1 || :
+  fi
+  forget_runner "$current_id"
+  log 'supervisor stopped'
+  exit 0
+}
+
+pause() {
+  sleep "$1" &
+  wait $! || :
+}
+
+# One lock per name and instance, under $HOME whatever JITBOX_STATE says, so
+# two configs cannot run the same instance. mkdir is atomic: of two
+# supervisors started at once, exactly one gets it. A lock whose holder is
+# gone (killed, or the Mac restarted) is taken over.
+take_lock() {
+  local locks="$HOME/.jitbox/locks" holder
+  LOCK="$locks/$NAME-$INSTANCE"
+  mkdir -p "$locks"
+  chmod 700 "$HOME/.jitbox" "$locks" 2> /dev/null || :
+  if ! mkdir "$LOCK" 2> /dev/null; then
+    holder="$(cat "$LOCK/pid" 2> /dev/null || :)"
+    if [[ "$holder" =~ ^[0-9]+$ ]] &&
+      grep -Eq "(^|[/ ])jitbox _loop $INSTANCE $NAME\$" <<< "$(ps -ww -p "$holder" -o command= 2> /dev/null)"; then
+      return 1
+    fi
+    # A lock being created right now has no pid yet: give it a moment.
+    sleep 1
+    holder="$(cat "$LOCK/pid" 2> /dev/null || :)"
+    if [[ "$holder" =~ ^[0-9]+$ ]] && kill -0 "$holder" 2> /dev/null; then
+      return 1
+    fi
+    rm -rf "$LOCK"
+    mkdir "$LOCK" 2> /dev/null || return 1
+  fi
+  echo $$ > "$LOCK/pid"
+}
+
+cmd_loop() {
+  local name started status child response visibility label last now polls
+  local -a labels run_args
+  check_instance "${1:-}"
+  [[ "${2:-}" == "$NAME" ]] || die 64 "usage: jitbox _loop N $NAME (started by jitbox start)"
+  require_repo
+  instance "$1"
+  # Two supervisors with the same name and instance would remove each
+  # other's containers: only the one holding the lock runs.
+  if ! take_lock; then
+    log "instance $INSTANCE of $NAME is already running (PID $(cat "$LOCK/pid" 2> /dev/null || echo '?')); this one exits"
+    exit 75
+  fi
+  trap 'rm -rf "$LOCK"' EXIT
+  trap on_term TERM INT
+  log "jitbox $JITBOX_VERSION supervisor for instance $INSTANCE of $REPO (PID $$): memory $MEMORY, CPUs $CPUS per container"
+  while :; do
+    if ! docker info > /dev/null 2>&1; then
+      log 'Docker is not answering; retrying in 60 s'
+      pause 60
+      continue
+    fi
+    # Checked on every round, and every few minutes while a runner waits: a
+    # repository can turn public while this runs.
+    if ! visibility="$(repo_visibility)"; then
+      log "cannot read $REPO from GitHub; retrying in 60 s"
+      pause 60
+      continue
+    fi
+    if ! repo_allowed "$visibility"; then
+      log "$(not_allowed_message "$visibility") Stopping."
+      clean_leftovers
+      exit 78
+    fi
+    clean_leftovers
+    name="${PREFIX}$(date '+%Y%m%d-%H%M%S')"
+    started="$(date +%s)"
+    labels=()
+    for label in $(labels); do labels+=(-f "labels[]=$label"); done
+    # The answer holds the JIT configuration, which is a credential: it goes
+    # into a variable and from there through a pipe into the container. It is
+    # never printed, logged or written to disk.
+    if ! response="$(gh api -X POST "repos/$REPO/actions/runners/generate-jitconfig" \
+      -f name="$name" -F runner_group_id="$RUNNER_GROUP_ID" -f work_folder=_work "${labels[@]}" \
+      --jq '.runner.id, .encoded_jit_config')"; then
+      log 'GitHub did not return a JIT configuration (is your gh session admin on the repository?); retrying in 60 s'
+      pause 60
+      continue
+    fi
+    current="$name"
+    current_id="${response%%$'\n'*}"
+    log "runner $name (id $current_id) waiting for a job"
+    run_args=(--privileged --memory "$MEMORY" --memory-swap "$MEMORY" --cpuset-cpus "$CPUS"
+      --pids-limit "$PIDS" -v /var/lib/docker)
+    if [[ -n "$RESERVED_PORTS" ]]; then
+      run_args+=(--sysctl "net.ipv4.ip_local_reserved_ports=$RESERVED_PORTS")
+    fi
+    if [[ -n "$SHM_SIZE" ]]; then
+      run_args+=(--shm-size "$SHM_SIZE")
+    fi
+    printf '%s\n' "${response#*$'\n'}" | docker run -i --rm --name "$name" \
+      "${run_args[@]}" "$IMAGE" >> "$STATE/$name.log" 2>&1 &
+    child=$!
+    response=''
+    status=0
+    # Waits in short steps rather than one wait, to notice that the machine
+    # slept. After sleep the container and its session with GitHub cannot be
+    # trusted (a running job is lost and must be re-run), so it is discarded
+    # and the next round cleans up and registers a new runner.
+    last="$(date +%s)"
+    polls=0
+    while kill -0 "$child" 2> /dev/null; do
+      pause 5
+      now="$(date +%s)"
+      if ((now - last > SLEEP_GAP)); then
+        log "the machine slept for about $((now - last)) s: discarding $name"
+        docker rm -f -v "$name" > /dev/null 2>&1 || :
+        break
+      fi
+      last="$now"
+      polls=$((polls + 1))
+      # A failed check is not a reason to stop: only a clear answer is.
+      if ((polls % RECHECK_POLLS == 0)) && visibility="$(repo_visibility)" && ! repo_allowed "$visibility"; then
+        log "$(not_allowed_message "$visibility") Removing $name and stopping."
+        docker rm -f -v "$name" > /dev/null 2>&1 || :
+        wait "$child" || :
+        forget_runner "$current_id"
+        exit 78
+      fi
+    done
+    wait "$child" || status=$?
+    log "runner $name finished with $status"
+    forget_runner "$current_id"
+    current=''
+    current_id=''
+    prune_logs
+    # A container that did not even get to wait for a job: no rush.
+    if (($(date +%s) - started < 30)); then
+      pause 30
+    fi
+  done
+}
+
+# --- Commands --------------------------------------------------------------
+
+# Sets PICKED to instance $1, or to 1..$2.
+pick() {
+  if [[ -n "${1:-}" ]]; then
+    check_instance "$1"
+    PICKED="$1"
+  else
+    PICKED="$(seq 1 "$2")"
+  fi
+}
+
+build_image() {
+  local -a args=(--build-arg "EXTRA_PACKAGES=$EXTRA_PACKAGES")
+  [[ -z "$RUNNER_IMAGE" ]] || args+=(--build-arg "RUNNER_IMAGE=$RUNNER_IMAGE")
+  docker build -q "${args[@]}" -t "$IMAGE" "$ROOT/image" > /dev/null
+}
+
+cmd_start() {
+  local n pid ncpu visibility built=''
+  require_repo
+  pick "${1:-}" "$INSTANCES"
+  docker info > /dev/null 2>&1 || die 69 'Docker is not answering. Start Docker Desktop first.'
+  if ! visibility="$(repo_visibility)"; then
+    die 69 "cannot read $REPO with gh. Check \`gh auth status\` and the repository name."
+  fi
+  repo_allowed "$visibility" || die 78 "$(not_allowed_message "$visibility")"
+  ncpu="$(docker info --format '{{.NCPU}}')"
+  # Every instance first, so a bad one starts none. Without this check,
+  # docker run would fail on every round.
+  for n in $PICKED; do
+    instance "$n"
+    if (($(max_cpu "$CPUS") >= ncpu)); then
+      die 1 "instance $n wants CPUs $CPUS and Docker has $ncpu (0 to $((ncpu - 1))). Lower JITBOX_INSTANCES or JITBOX_CPUS_PER_INSTANCE, or give Docker Desktop more CPUs."
+    fi
+  done
+  for n in $PICKED; do
+    instance "$n"
+    if pid="$(supervisor_pid)"; then
+      echo "Instance $n is already running (PID $pid)."
+      continue
+    fi
+    if [[ -z "$built" ]]; then
+      mkdir -p "$STATE"
+      chmod 700 "$STATE"
+      echo 'Building the runner image…'
+      build_image
+      built=1
+    fi
+    nohup "$SELF" _loop "$n" "$NAME" >> "$LOG" 2>&1 < /dev/null &
+    pid=$!
+    # Keep the Mac awake (idle sleep only) while the supervisor lives.
+    if command -v caffeinate > /dev/null 2>&1; then
+      nohup caffeinate -i -w "$pid" > /dev/null 2>&1 < /dev/null &
+    fi
+    echo "Instance $n running (PID $pid): CPUs $CPUS, memory $MEMORY, labels $(labels). Log: $LOG"
+  done
+}
+
+# True while any of the PIDs in $1 is alive.
+any_alive() {
+  local pid
+  for pid in $1; do
+    if kill -0 "$pid" 2> /dev/null; then return 0; fi
+  done
+  return 1
+}
+
+cmd_stop() {
+  local n pids pid failed=0
+  require_repo
+  pick "${1:-}" "$MAX_INSTANCES"
+  for n in $PICKED; do
+    instance "$n"
+    pids="$(supervisor_pids)"
+    if [[ -n "$pids" ]]; then
+      # TERM lets the supervisor stop its container and forget its runner. A
+      # supervisor stuck in a docker or gh call gets 45 s, then KILL; what it
+      # leaves behind is removed below.
+      # shellcheck disable=SC2086 # one PID per word
+      kill -TERM $pids 2> /dev/null || :
+      for _ in $(seq 45); do
+        any_alive "$pids" || break
+        sleep 1
+      done
+      if any_alive "$pids"; then
+        # Children first: a subshell of a killed supervisor has the same
+        # command line and would look like a live supervisor.
+        for pid in $pids; do
+          pkill -KILL -P "$pid" 2> /dev/null || :
+          kill -KILL "$pid" 2> /dev/null || :
+        done
+        sleep 1
+        # Orphans that still slipped through: forks of the killed ones.
+        for pid in $(supervisor_pids); do
+          kill -KILL "$pid" 2> /dev/null || :
+        done
+        sleep 1
+        echo "Instance $n did not stop within 45 s and was killed (PID ${pids//$'\n'/ })."
+      else
+        echo "Instance $n stopped (PID ${pids//$'\n'/ })."
+      fi
+    elif [[ -n "${1:-}" ]] || ((n <= INSTANCES)); then
+      echo "Instance $n was not running."
+    fi
+    # Never clean up under a live supervisor: it would kill its job.
+    if [[ -n "$(supervisor_pids)" ]]; then
+      warn "instance $n still has a supervisor running; left its containers alone"
+      failed=1
+      continue
+    fi
+    clean_leftovers
+  done
+  return "$failed"
+}
+
+cmd_status() {
+  local n pid
+  require_repo
+  for n in $(seq 1 "$MAX_INSTANCES"); do
+    instance "$n"
+    if pid="$(supervisor_pid)"; then pid="running (PID $pid)"; else
+      ((n <= INSTANCES)) || continue
+      pid='stopped'
+    fi
+    echo "Instance $n: $pid, CPUs $CPUS, memory $MEMORY, labels $(labels)"
+    [[ ! -f "$LOG" ]] || tail -n 5 "$LOG" | sed 's/^/    /'
+  done
+  echo 'Containers:'
+  docker ps -a --filter "name=^jitbox-${NAME}-" --format '{{.Names}}  {{.Status}}' |
+    grep -E "^jitbox-${NAME}-[0-9]+-[0-9]{8}-[0-9]{6}  " | sed 's/^/  /' || :
+  echo "Runners on GitHub ($REPO):"
+  gh api "repos/$REPO/actions/runners" --paginate \
+    --jq ".runners[] | select(.name | test(\"^jitbox-${NAME}-[0-9]+-[0-9]{8}-[0-9]{6}\$\")) | \"  \\(.name)  \\(.status)  busy=\\(.busy)\""
+}
+
+cmd_logs() {
+  local n
+  local -a files=()
+  pick "${1:-}" "$INSTANCES"
+  for n in $PICKED; do
+    instance "$n"
+    [[ ! -f "$LOG" ]] || files+=("$LOG")
+  done
+  ((${#files[@]} > 0)) || die 1 "no supervisor log yet in $STATE"
+  exec tail -n 50 -F "${files[@]}"
+}
+
+# The actions-runner version the image is built from: JITBOX_RUNNER_IMAGE if
+# set, else the default in image/Dockerfile.
+pinned_runner_image() {
+  if [[ -n "$RUNNER_IMAGE" ]]; then
+    echo "$RUNNER_IMAGE"
+  else
+    sed -nE 's/^ARG RUNNER_IMAGE=(.+)$/\1/p' "$ROOT/image/Dockerfile" | head -n 1
+  fi
+}
+
+# Exit 0: up to date. 1: a newer actions-runner exists. 2: cannot tell.
+cmd_check_update() {
+  local image current tag latest
+  image="$(pinned_runner_image)"
+  current="$(printf '%s' "$image" | sed -nE 's/^[^@]*:([0-9]+\.[0-9]+\.[0-9]+)(@.*)?$/\1/p')"
+  if [[ -z "$current" ]]; then
+    warn "cannot read an actions-runner version from «${image}»"
+    return 2
+  fi
+  if ! tag="$(gh api repos/actions/runner/releases/latest --jq .tag_name 2> /dev/null)"; then
+    warn 'cannot ask GitHub for the latest actions/runner release (gh without a session, or no network)'
+    return 2
+  fi
+  if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    warn "GitHub returned a latest release I do not understand: «${tag}»"
+    return 2
+  fi
+  latest="${tag#v}"
+  if [[ "$current" == "$latest" ]]; then
+    echo "actions-runner $current is the latest release."
+    return 0
+  fi
+  cat << EOF
+actions-runner $current is behind the latest release, $latest.
+GitHub stops sending jobs to runners that stay more than 63 days behind (or fewer, for critical security fixes).
+Upgrade jitbox (brew upgrade jitbox), or pin the new image yourself:
+  JITBOX_RUNNER_IMAGE=ghcr.io/actions/actions-runner:$latest
+then: jitbox stop && jitbox start
+EOF
+  return 1
+}
+
+# Converts 6g, 6144m, 512k or a byte count to bytes.
+to_bytes() {
+  local n="${1%[bkmgBKMG]}" unit
+  unit="$(printf '%s' "${1#"$n"}" | tr '[:upper:]' '[:lower:]')"
+  case "$unit" in
+    k) echo $((n * 1024)) ;;
+    m) echo $((n * 1024 * 1024)) ;;
+    g) echo $((n * 1024 * 1024 * 1024)) ;;
+    *) echo "$n" ;;
+  esac
+}
+
+cmd_doctor() {
+  local failed=0 ncpu mem need visibility admin out names locals runner
+  ok() { printf '  ok    %s\n' "$*"; }
+  bad() {
+    printf '  FAIL  %s\n' "$*"
+    failed=1
+  }
+  note() { printf '  warn  %s\n' "$*"; }
+  echo "jitbox $JITBOX_VERSION (config file: $CONFIG_FILE)"
+  if docker info > /dev/null 2>&1; then
+    ncpu="$(docker info --format '{{.NCPU}}')"
+    mem="$(docker info --format '{{.MemTotal}}')"
+    ok "Docker answers: $ncpu CPUs, $((mem / 1024 / 1024 / 1024)) GB, $(docker info --format '{{.Architecture}}')"
+    need=$((INSTANCES * CPUS_PER_INSTANCE))
+    if ((need > ncpu)); then
+      bad "$INSTANCES instance(s) of $CPUS_PER_INSTANCE CPUs need $need CPUs; Docker has $ncpu"
+    elif ((ncpu - need < 2)); then
+      note "$INSTANCES instance(s) of $CPUS_PER_INSTANCE CPUs leave $((ncpu - need)) of $ncpu CPUs to everything else"
+    else
+      ok "CPUs: $need of $ncpu for jitbox"
+    fi
+    need=$((INSTANCES * $(to_bytes "$MEMORY")))
+    if ((need > mem)); then
+      bad "$INSTANCES instance(s) of $MEMORY need more memory than Docker has"
+    elif ((mem - need < 2 * 1024 * 1024 * 1024)); then
+      note "$INSTANCES instance(s) of $MEMORY leave under 2 GB of Docker memory to other containers"
+    else
+      ok "memory: $INSTANCES x $MEMORY"
+    fi
+  else
+    bad 'Docker is not answering (is Docker Desktop running?)'
+  fi
+  if ! command -v gh > /dev/null 2>&1; then
+    bad 'gh (GitHub CLI) is not installed'
+  elif ! gh auth status > /dev/null 2>&1; then
+    bad 'gh has no session: run gh auth login, or set GH_TOKEN'
+  else
+    ok 'gh has a session'
+  fi
+  if [[ -z "$REPO" ]]; then
+    bad "JITBOX_REPO is not set (environment or $CONFIG_FILE)"
+  elif ! repo_valid; then
+    bad "JITBOX_REPO «${REPO}» must look like owner/repo"
+  elif ! visibility="$(repo_visibility)"; then
+    bad "cannot read $REPO with gh"
+  elif ! repo_allowed "$visibility"; then
+    bad "$(not_allowed_message "$visibility")"
+  else
+    ok "$REPO is $visibility"
+    admin="$(gh api "repos/$REPO" --jq '.permissions.admin' 2> /dev/null || echo unknown)"
+    if [[ "$admin" == true ]]; then
+      ok 'your gh session is admin on the repository (needed to register runners)'
+    else
+      bad "your gh session is not admin on $REPO: registering runners needs admin (fine-grained token: Administration read and write)"
+    fi
+    # A runner with this machine's name that has no container here belongs to
+    # another machine (or config) using the same JITBOX_NAME.
+    if names="$(gh api "repos/$REPO/actions/runners" --paginate \
+      --jq ".runners[] | select(.name | test(\"^jitbox-${NAME}-[0-9]+-[0-9]{8}-[0-9]{6}\$\")) | .name" 2> /dev/null)"; then
+      locals="$(docker ps -a --filter "name=^jitbox-${NAME}-" --format '{{.Names}}' 2> /dev/null || :)"
+      for runner in $names; do
+        if ! grep -qx "$runner" <<< "$locals"; then
+          note "runner $runner on GitHub has no container here: is another machine or config using JITBOX_NAME=$NAME? Give each one its own name."
+          break
+        fi
+      done
+    fi
+  fi
+  if out="$(cmd_check_update 2>&1)"; then
+    ok "$out"
+  else
+    note "$(printf '%s' "$out" | head -n 1)"
+  fi
+  return "$failed"
+}
+
+cmd_config() {
+  local n
+  echo "config file:      $CONFIG_FILE$([[ -f "$CONFIG_FILE" ]] || echo ' (not found)')"
+  echo "repo:             ${REPO:-(not set)}"
+  echo "name:             $NAME"
+  echo "instances:        $INSTANCES"
+  echo "memory:           $MEMORY per container"
+  echo "pids:             $PIDS per container"
+  echo "reserved ports:   ${RESERVED_PORTS:-(none)}"
+  echo "labels:           $(labels)"
+  echo "shm size:         ${SHM_SIZE:-(Docker default, 64m)}"
+  echo "runner group:     $RUNNER_GROUP_ID"
+  echo "runner image:     $(pinned_runner_image)"
+  echo "extra packages:   ${EXTRA_PACKAGES:-(none)}"
+  echo "state:            $STATE"
+  for n in $(seq 1 "$INSTANCES"); do
+    instance "$n"
+    echo "instance $n CPUs:  $CPUS"
+  done
+}
+
+usage() {
+  cat << EOF
+jitbox $JITBOX_VERSION: ephemeral just-in-time GitHub Actions runners in Docker.
+
+Usage:
+  jitbox start [N]       build the image and start instance N, or all of them
+  jitbox stop [N]        stop instance N, or all, and remove what they left
+  jitbox status          supervisors, containers and runners on GitHub
+  jitbox logs [N]        follow the supervisor logs
+  jitbox doctor          check Docker, gh, the repository and the sizing
+  jitbox check-update    is the actions-runner image the latest release?
+  jitbox config          print the settings in effect
+  jitbox version
+
+Settings: JITBOX_* environment variables, or KEY=value lines in
+\${XDG_CONFIG_HOME:-~/.config}/jitbox/config (JITBOX_CONFIG names another file).
+JITBOX_REPO=owner/repo is required. Docs: https://github.com/danielcaceresinvest/jitbox
+EOF
+}
+
+main() {
+  local cmd="${1:-}"
+  case "$cmd" in
+    version | --version | -v)
+      echo "jitbox $JITBOX_VERSION"
+      return 0
+      ;;
+    help | --help | -h | '')
+      usage
+      return 0
+      ;;
+  esac
+  load_config
+  apply_defaults
+  validate_config
+  # Ask Docker for the architecture once, here, so labels() in a subshell
+  # finds it cached.
+  case "$cmd" in
+    start | status | config | _loop) [[ -n "$LABELS" ]] || default_arch > /dev/null ;;
+  esac
+  case "$cmd" in
+    start) cmd_start "${2:-}" ;;
+    stop) cmd_stop "${2:-}" ;;
+    status) cmd_status ;;
+    logs) cmd_logs "${2:-}" ;;
+    doctor) cmd_doctor ;;
+    check-update) cmd_check_update ;;
+    config) cmd_config ;;
+    _loop) cmd_loop "${2:-}" "${3:-}" ;;
+    *)
+      usage >&2
+      return 64
+      ;;
+  esac
+}
+
+main "$@"

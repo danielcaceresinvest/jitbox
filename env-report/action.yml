@@ -1,0 +1,33 @@
+name: jitbox env report
+description: >-
+  Log the runner environment (OS, CPUs, memory, locale, time zone, file
+  system, tool versions) so a job that differs between GitHub-hosted and
+  self-hosted runners can be compared line by line. Optionally fail when the
+  locale, time zone or case sensitivity is not what the workflow expects.
+author: Daniel Cáceres Martínez
+branding:
+  icon: list
+  color: gray-dark
+inputs:
+  require-locale:
+    description: LANG and LC_ALL must equal this (for example C.UTF-8). Empty skips the check.
+    required: false
+    default: ''
+  require-timezone:
+    description: TZ must equal this (for example UTC). Empty skips the check.
+    required: false
+    default: ''
+  require-case-sensitive:
+    description: When "true", the checkout's file system must be case-sensitive.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Runner environment
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/env-report.sh"'
+      env:
+        JITBOX_REQUIRE_LOCALE: ${{ inputs.require-locale }}
+        JITBOX_REQUIRE_TIMEZONE: ${{ inputs.require-timezone }}
+        JITBOX_REQUIRE_CASE_SENSITIVE: ${{ inputs.require-case-sensitive }}

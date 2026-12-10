@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Fake gh for the tests: records every call in $FAKE/calls. The runner list
+# comes from $FAKE/runners (id, name, busy), filtered with the regular
+# expression inside the test("…") of the --jq expression.
+echo "gh $*" >> "$FAKE/calls"
+id=''
+for arg in "$@"; do
+  [[ "$arg" =~ ^repos/[^/]+/[^/]+/actions/runners/([0-9]+)$ ]] && id="${BASH_REMATCH[1]}"
+done
+if [[ "$1" == auth ]]; then exit 0; fi
+if [[ "$*" == *"-X DELETE"* ]]; then
+  echo "$id" >> "$FAKE/deleted"
+  exit 0
+fi
+if [[ "$*" == *generate-jitconfig* ]]; then
+  printf '%s\n' "$@" > "$FAKE/jit-args"
+  printf '77\nU0VDUkVUSklU\n'
+  exit 0
+fi
+if [[ "$*" == *releases/latest* ]]; then
+  echo "${FAKE_LATEST:-v2.339.0}"
+  exit 0
+fi
+jq="${*: -1}"
+if [[ "$jq" == .visibility ]]; then
+  [[ -z "${FAKE_GH_DOWN:-}" ]] || exit 1
+  if [[ -f "$FAKE/visibility" ]]; then cat "$FAKE/visibility"; else echo "${FAKE_VISIBILITY:-private}"; fi
+  exit 0
+fi
+# Real gh prints an HTTP error's body to stdout, skips --jq and exits 1.
+if [[ -n "${FAKE_GH_LIST_ERROR:-}" && "$*" == *actions/runners* ]]; then
+  printf '{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest","status":"401"}\n'
+  exit 1
+fi
+if [[ "$jq" == .permissions.admin ]]; then
+  echo "${FAKE_ADMIN:-true}"
+  exit 0
+fi
+re="$(sed -E 's/.*test\("([^"]*)"\).*/\1/' <<< "$jq")"
+while read -r rid name busy; do
+  [[ "$name" =~ $re ]] || continue
+  if [[ "$jq" == *busy=* ]]; then
+    echo "  $name  online  busy=$busy"
+  elif [[ "$busy" == false ]]; then
+    echo "$rid"
+  fi
+done < "$FAKE/runners"
