@@ -210,6 +210,7 @@ jobs:
           require-timezone: UTC
           require-case-sensitive: 'true'
 ```
+
 ## Enrutamiento entre runners de GitHub y jitbox
 
 [examples/route](examples/route) muestra una forma de enviar cada pull request al runner adecuado. Las rutas sensibles y los pull requests con un label van a runners alojados en GitHub. Todo va a jitbox cuando se agotan tus minutos alojados (una variable de repositorio). Reparte por coste y confianza, no por seguridad: los pull requests de forks se mantienen fuera de tus runners con los ajustes del repositorio ([docs/security.md](docs/security.md)).
