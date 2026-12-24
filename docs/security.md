@@ -12,6 +12,15 @@ These are the results of tests from inside a jitbox container on Docker Desktop 
 
 What a job cannot reach: the macOS Keychain, where `gh` keeps its token, and processes outside the Docker VM.
 
+### On Linux and Windows
+
+Both are experimental ([platforms.md](platforms.md)), and nobody has repeated the tests above on them.
+
+- **Linux with Docker Engine has no VM in between.** The privileged container shares the kernel of your machine. Treat a job as root on that machine: it can reach every file and every other container. Use a machine or a VM that holds nothing else of value.
+- **On Windows with WSL 2, the Docker Desktop VM mounts your Windows drive** (`/mnt/host/c`), with the permissions of your Windows user. [Published research](https://www.trendaisecurity.com/es-es/resources-insights/research/cracking-the-isolation-novel-docker-desktop-vm-escape-techniques-under-wsl2) (March 2026) goes from that VM to running code on Windows. Treat a job as a program that you run with your own Windows user.
+
+### Compared with running it yourself
+
 The same code already runs on your Mac, with more access, every time you run `npm install` or the tests locally. The difference is that a runner runs it **on its own, on every push**, including code you have not read yet.
 
 ## Rules

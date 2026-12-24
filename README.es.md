@@ -1,6 +1,6 @@
 # jitbox
 
-Runners efímeros, just-in-time, de GitHub Actions en Docker en tu Mac.
+Runners efímeros, just-in-time, de GitHub Actions en Docker en tu Mac. Linux y Windows (WSL 2) son experimentales.
 
 jitbox convierte un Mac con Docker Desktop en un grupo de runners de GitHub Actions limpios y de un solo uso para tus repositorios **privados**. Cada job obtiene un contenedor nuevo con su propio daemon de Docker dentro, y el contenedor se elimina cuando el job termina, igual que un runner alojado en GitHub.
 
@@ -41,7 +41,7 @@ jitbox convierte un Mac con Docker Desktop en un grupo de runners de GitHub Acti
 
 ## Requisitos
 
-- macOS con [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Apple silicon o Intel). Linux con Docker Engine debería funcionar, pero no está probado.
+- macOS con [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Apple silicon o Intel). Linux con Docker Engine y Windows con WSL 2 son **experimentales**: en [docs/platforms.md](docs/platforms.md) están la instalación y lo que falta, y en [CONTRIBUTING.md](CONTRIBUTING.md), cómo ayudar a probarlos (ambos en inglés).
 - [GitHub CLI](https://cli.github.com) (`gh`) con una sesión que sea **admin** del repositorio. GitHub exige ser admin para registrar runners. Basta con un token de grano fino con *Administration: Read and write* en ese único repositorio, exportado como `GH_TOKEN`.
 - bash 3.2 o más reciente (el que viene con macOS sirve).
 
@@ -88,6 +88,7 @@ Todos los runners de jitbox llevan las etiquetas `self-hosted`, `linux`, su arqu
 | Comando | Qué hace |
 |---|---|
 | `jitbox start [N]` | Construye la imagen y arranca la instancia N, o todas las `JITBOX_INSTANCES`. |
+| `jitbox run [N]` | Lo mismo que `start`, pero en primer plano: muestra los logs y lo detiene todo con Ctrl-C o al cerrar la terminal. Úsalo en Windows. |
 | `jitbox stop [N]` | Detiene la instancia N, o todas. Elimina sus contenedores y sus runners inactivos. Un job que esté en ejecución falla, y lo vuelves a ejecutar desde GitHub. |
 | `jitbox status` | Lista los supervisores, los contenedores y los runners de esta máquina en GitHub. |
 | `jitbox logs [N]` | Sigue los logs del supervisor. Cada contenedor también deja un log en `~/.jitbox/`, y se conservan los últimos 30 por instancia. |

@@ -1,6 +1,6 @@
 # jitbox
 
-Ephemeral, just-in-time GitHub Actions runners in Docker on your Mac.
+Ephemeral, just-in-time GitHub Actions runners in Docker on your Mac. Linux and Windows (WSL 2) are experimental.
 
 jitbox turns a Mac with Docker Desktop into a pool of clean, single-use GitHub Actions runners for your **private** repositories. Every job gets a fresh container with its own Docker daemon inside, and the container is deleted when the job ends, just like a GitHub-hosted runner.
 
@@ -41,7 +41,7 @@ jitbox turns a Mac with Docker Desktop into a pool of clean, single-use GitHub A
 
 ## Requirements
 
-- macOS with [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Apple silicon or Intel). Linux with Docker Engine should work, but it is untested.
+- macOS with [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Apple silicon or Intel). Linux with Docker Engine and Windows with WSL 2 are **experimental**: see [docs/platforms.md](docs/platforms.md) for the setup and the known gaps, and [CONTRIBUTING.md](CONTRIBUTING.md) to help test them.
 - [GitHub CLI](https://cli.github.com) (`gh`) with a session that is **admin** on the repository. GitHub requires admin to register runners. A fine-grained token with *Administration: Read and write* on that one repository, exported as `GH_TOKEN`, is enough.
 - bash 3.2 or newer (the one in macOS is fine).
 
@@ -88,6 +88,7 @@ Every jitbox runner carries the labels `self-hosted`, `linux`, its architecture 
 | Command | What it does |
 |---|---|
 | `jitbox start [N]` | Builds the image and starts instance N, or all `JITBOX_INSTANCES`. |
+| `jitbox run [N]` | The same as `start`, but in the foreground: shows the logs, and stops everything on Ctrl-C or when the terminal closes. Use it on Windows. |
 | `jitbox stop [N]` | Stops instance N, or all of them. Removes their containers and idle runners. A job that is running fails, and you re-run it from GitHub. |
 | `jitbox status` | Lists supervisors, containers and this machine's runners on GitHub. |
 | `jitbox logs [N]` | Follows the supervisor logs. Each container also leaves a log in `~/.jitbox/`, and the last 30 per instance are kept. |

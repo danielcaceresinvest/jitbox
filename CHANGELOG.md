@@ -10,6 +10,8 @@ First public version.
 - Recovers from sleep: discards the interrupted container and registers a new runner.
 - Serves only private and internal repositories: checked at start, before every runner and every 5 minutes while a runner waits.
 - `JITBOX_SHM_SIZE` for `/dev/shm`.
+- `jitbox run`: the supervisors in the foreground, stopped by Ctrl-C, TERM or the end of the terminal.
+- Experimental support for Linux with Docker Engine and for Windows through WSL 2 ([docs/platforms.md](docs/platforms.md)). `jitbox doctor` names the platform and what to watch out for.
 - Runner image: `ghcr.io/actions/actions-runner:2.339.1`, pinned by digest, plus `iptables`, `libatomic1`, `zstd`, `xz`, `C.UTF-8` and 65536 open files.
 - `env-report` composite action to log and check the runner environment. Its checks read `LANG`, `LC_ALL` and `TZ` as the job sets them.
 - Routing example between GitHub-hosted runners and jitbox.

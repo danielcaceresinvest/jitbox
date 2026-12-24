@@ -1,0 +1,45 @@
+# Smoke test for a new machine. Copy it to .github/workflows/e2e.yml in a
+# PRIVATE repository of your own, start jitbox for that repository and run it
+# from the Actions tab. It checks what most jobs need from a runner.
+name: e2e
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  box:
+    runs-on: [self-hosted, linux, jitbox]
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Machine
+        run: |
+          uname -a
+          echo "nproc $(nproc), nofile $(ulimit -n), user $(id -un)"
+          cat /sys/fs/cgroup/cpuset.cpus.effective /sys/fs/cgroup/memory.max 2> /dev/null || :
+          test "$(ulimit -n)" -ge 65536
+      - name: Docker inside
+        run: |
+          docker version --format 'client {{.Client.Version}} server {{.Server.Version}}'
+          docker run --rm hello-world | grep -q 'Hello from Docker'
+          printf 'FROM alpine:3.20\nRUN echo built > /x\n' | docker build -q -t e2e-build -
+          test "$(docker run --rm e2e-build cat /x)" = built
+      - name: Service container
+        run: |
+          exec 3<> /dev/tcp/127.0.0.1/6379
+          printf 'PING\r\n' >&3
+          read -r -t 5 reply <&3
+          echo "redis says $reply"
+          [[ "$reply" == +PONG* ]]
