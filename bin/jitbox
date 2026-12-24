@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# jitbox: ephemeral, just-in-time GitHub Actions runners in Docker on your Mac.
+# jitbox: ephemeral, just-in-time GitHub Actions runners in Docker on your Mac
+# (experimental on Linux and on Windows through WSL 2).
 #
 # Each instance is a small supervisor. On every round it asks GitHub for a
 # just-in-time (JIT) runner configuration, starts one container with it, waits
@@ -116,6 +117,30 @@ default_arch() {
     esac
   fi
   echo "$ARCH"
+}
+
+# macos, linux, wsl1 or wsl2. The kernel of WSL names Microsoft in its release:
+# 4.4.0-19041-Microsoft (WSL 1), 6.6.87.2-microsoft-standard-WSL2 (WSL 2).
+platform() {
+  if [[ "$(uname -s)" == Darwin ]]; then
+    echo macos
+    return 0
+  fi
+  case "$(uname -r)" in
+    *WSL2* | *microsoft*) echo wsl2 ;;
+    *Microsoft*) echo wsl1 ;;
+    *) echo linux ;;
+  esac
+}
+
+# What to do when Docker does not answer, on this platform.
+docker_hint() {
+  case "$(platform)" in
+    macos) echo 'Start Docker Desktop first.' ;;
+    wsl1) echo 'This distro runs on WSL 1, which cannot run Docker: convert it with wsl --set-version.' ;;
+    wsl2) echo 'Start Docker Desktop on Windows and turn on Settings > Resources > WSL integration for this distro.' ;;
+    *) echo 'Start the Docker service, and check that your user may use it (docker info).' ;;
+  esac
 }
 
 apply_defaults() {
@@ -478,7 +503,7 @@ cmd_start() {
   local n pid ncpu visibility built=''
   require_repo
   pick "${1:-}" "$INSTANCES"
-  docker info > /dev/null 2>&1 || die 69 'Docker is not answering. Start Docker Desktop first.'
+  docker info > /dev/null 2>&1 || die 69 "Docker is not answering. $(docker_hint)"
   if ! visibility="$(repo_visibility)"; then
     die 69 "cannot read $REPO with gh. Check \`gh auth status\` and the repository name."
   fi
@@ -489,7 +514,7 @@ cmd_start() {
   for n in $PICKED; do
     instance "$n"
     if (($(max_cpu "$CPUS") >= ncpu)); then
-      die 1 "instance $n wants CPUs $CPUS and Docker has $ncpu (0 to $((ncpu - 1))). Lower JITBOX_INSTANCES or JITBOX_CPUS_PER_INSTANCE, or give Docker Desktop more CPUs."
+      die 1 "instance $n wants CPUs $CPUS and Docker has $ncpu (0 to $((ncpu - 1))). Lower JITBOX_INSTANCES or JITBOX_CPUS_PER_INSTANCE, or give Docker more CPUs."
     fi
   done
   for n in $PICKED; do
@@ -570,6 +595,50 @@ cmd_stop() {
     clean_leftovers
   done
   return "$failed"
+}
+
+# Starts the supervisors and stays in the foreground, showing their logs, until
+# Ctrl-C, TERM or the end of the terminal; then stops them. WSL shuts down a
+# distro that has nothing but background processes left, so on Windows this is
+# the way to keep jitbox running. It also suits a service manager.
+cmd_run() {
+  local n picked alive
+  local -a files=()
+  require_repo
+  pick "${1:-}" "$INSTANCES"
+  picked="$PICKED"
+  for n in $picked; do
+    instance "$n"
+    [[ -z "$(supervisor_pids)" ]] || die 75 "instance $n is already running; stop it first: jitbox stop $n"
+    files+=("$LOG")
+  done
+  RUN_PICKED="$picked"
+  RUN_TAIL=''
+  trap on_run_end INT TERM HUP
+  cmd_start "${1:-}"
+  # The supervisors create their logs in the background: make sure they exist.
+  for n in "${files[@]}"; do : >> "$n"; done
+  tail -n 2 -F "${files[@]}" &
+  RUN_TAIL=$!
+  while :; do
+    pause 5
+    alive=''
+    for n in $picked; do
+      instance "$n"
+      [[ -z "$(supervisor_pids)" ]] || alive=1
+    done
+    [[ -n "$alive" ]] || break
+  done
+  kill "$RUN_TAIL" 2> /dev/null || :
+  die 1 'every supervisor has stopped; the reason is in the log above'
+}
+
+on_run_end() {
+  local n
+  trap '' INT TERM HUP
+  [[ -z "$RUN_TAIL" ]] || kill "$RUN_TAIL" 2> /dev/null || :
+  for n in $RUN_PICKED; do cmd_stop "$n" || :; done
+  exit 0
 }
 
 cmd_status() {
@@ -659,7 +728,7 @@ to_bytes() {
 }
 
 cmd_doctor() {
-  local failed=0 ncpu mem need visibility admin out names locals runner
+  local where failed=0 ncpu mem need visibility admin out names locals runner
   ok() { printf '  ok    %s\n' "$*"; }
   bad() {
     printf '  FAIL  %s\n' "$*"
@@ -667,6 +736,13 @@ cmd_doctor() {
   }
   note() { printf '  warn  %s\n' "$*"; }
   echo "jitbox $JITBOX_VERSION (config file: $CONFIG_FILE)"
+  where="$(platform)"
+  case "$where" in
+    macos) ok 'macOS' ;;
+    linux) note 'Linux: experimental, see docs/platforms.md' ;;
+    wsl2) note 'Windows (WSL 2): experimental, see docs/platforms.md. Start with jitbox run and keep its window open' ;;
+    wsl1) bad 'Windows (WSL 1): jitbox needs WSL 2, see docs/platforms.md' ;;
+  esac
   if docker info > /dev/null 2>&1; then
     ncpu="$(docker info --format '{{.NCPU}}')"
     mem="$(docker info --format '{{.MemTotal}}')"
@@ -687,8 +763,11 @@ cmd_doctor() {
     else
       ok "memory: $INSTANCES x $MEMORY"
     fi
+    if [[ "$where" == linux && "$(docker info --format '{{.OperatingSystem}}')" != 'Docker Desktop' ]]; then
+      note 'Docker runs directly on this machine, with no VM in between: a job can become root on it (docs/security.md)'
+    fi
   else
-    bad 'Docker is not answering (is Docker Desktop running?)'
+    bad "Docker is not answering. $(docker_hint)"
   fi
   if ! command -v gh > /dev/null 2>&1; then
     bad 'gh (GitHub CLI) is not installed'
@@ -761,6 +840,7 @@ jitbox $JITBOX_VERSION: ephemeral just-in-time GitHub Actions runners in Docker.
 
 Usage:
   jitbox start [N]       build the image and start instance N, or all of them
+  jitbox run [N]         the same in the foreground, until Ctrl-C
   jitbox stop [N]        stop instance N, or all, and remove what they left
   jitbox status          supervisors, containers and runners on GitHub
   jitbox logs [N]        follow the supervisor logs
@@ -793,10 +873,15 @@ main() {
   # Ask Docker for the architecture once, here, so labels() in a subshell
   # finds it cached.
   case "$cmd" in
-    start | status | config | _loop) [[ -n "$LABELS" ]] || default_arch > /dev/null ;;
+    start | run | status | config | _loop) [[ -n "$LABELS" ]] || default_arch > /dev/null ;;
   esac
   case "$cmd" in
-    start) cmd_start "${2:-}" ;;
+    start)
+      cmd_start "${2:-}"
+      [[ "$(platform)" != wsl2 ]] ||
+        warn 'Windows can shut this distro down, and jitbox with it, once its last window closes. To avoid that, use jitbox run and keep its window open.'
+      ;;
+    run) cmd_run "${2:-}" ;;
     stop) cmd_stop "${2:-}" ;;
     status) cmd_status ;;
     logs) cmd_logs "${2:-}" ;;

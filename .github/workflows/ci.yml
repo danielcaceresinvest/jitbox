@@ -30,10 +30,10 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -x bin/jitbox image/entrypoint.sh env-report/env-report.sh \
-            examples/route/route.sh scripts/*.sh test/fakes/*
+            examples/route/route.sh scripts/*.sh test/engine-smoke.sh test/fakes/*
           shellcheck -s bash test/*.bats test/helpers.bash
       - name: shfmt
-        run: shfmt -i 2 -ci -sr -d bin image env-report examples scripts test/fakes test/helpers.bash
+        run: shfmt -i 2 -ci -sr -d bin image env-report examples scripts test/fakes test/helpers.bash test/engine-smoke.sh
       - name: bats
         run: bats test/
 
@@ -55,6 +55,17 @@ jobs:
         run: |
           /bin/bash --version | head -1
           bats test/
+
+  linux-engine:
+    # The supervisor with a real Docker Engine on Linux and a fake gh: starts,
+    # waits for dockerd inside the runner container, stops, leaves nothing.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: test/engine-smoke.sh
 
   image:
     # Build the runner image and check it. arm64 runners are free for public

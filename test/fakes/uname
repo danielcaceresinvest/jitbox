@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Fake uname for the tests of the platform: FAKE_KERNEL is the kernel release
+# (uname -r) of the Linux to imitate.
+case "${1:-}" in
+  -r) echo "$FAKE_KERNEL" ;;
+  -m) echo x86_64 ;;
+  *) echo Linux ;;
+esac

@@ -1,0 +1,3 @@
+# A clone made by Git for Windows may convert line endings to CRLF, which breaks
+# bash scripts and the image's entrypoint.
+* text=auto eol=lf
