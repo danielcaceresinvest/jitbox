@@ -3,7 +3,7 @@
 **Clean, single-use GitHub Actions runners on your own machine.** One command, one fresh Docker container per job, nothing left behind.
 
 [![ci](https://github.com/danielcaceresinvest/jitbox/actions/workflows/ci.yml/badge.svg)](https://github.com/danielcaceresinvest/jitbox/actions/workflows/ci.yml)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![license: MIT-NC](https://img.shields.io/badge/license-MIT--NC-blue.svg)](LICENSE)
 ![macOS: supported](https://img.shields.io/badge/macOS-supported-brightgreen.svg)
 ![Linux: experimental](https://img.shields.io/badge/Linux-experimental-orange.svg)
 ![Windows (WSL 2): experimental](https://img.shields.io/badge/Windows%20%28WSL%202%29-experimental-orange.svg)
@@ -248,4 +248,6 @@ jitbox is for one machine, without Kubernetes and without VMs to manage.
 
 ## License
 
-[MIT](LICENSE) © 2026 Daniel Cáceres Martínez
+[MIT-NC](LICENSE) © 2026 Daniel Cáceres Martínez
+
+Free for non-commercial use: personal projects, study, teaching, research and testing. Commercial use, including the CI of a company or of a paying client, needs written permission. To ask for it, open an issue.

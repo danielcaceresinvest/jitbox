@@ -5,7 +5,7 @@ class Jitbox < Formula
   homepage "https://github.com/danielcaceresinvest/jitbox"
   url "https://github.com/danielcaceresinvest/jitbox/releases/download/v@VERSION@/jitbox-@VERSION@.tar.gz"
   sha256 "@SHA256@"
-  license "MIT"
+  license :cannot_represent # MIT-NC, see LICENSE
 
   depends_on "gh"
 
