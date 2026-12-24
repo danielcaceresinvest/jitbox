@@ -39,11 +39,15 @@ You need:
 **1. Install**
 
 ```sh
+brew install danielcaceresinvest/tap/jitbox
+```
+
+Or from source:
+
+```sh
 git clone https://github.com/danielcaceresinvest/jitbox.git
 ln -s "$PWD/jitbox/bin/jitbox" /usr/local/bin/jitbox   # or anywhere on your PATH
 ```
-
-A Homebrew formula will come with the v0.1.0 release.
 
 **2. Point it at a private repository and check the setup**
 
@@ -180,7 +184,8 @@ If a test passes on GitHub but times out on jitbox, look at your Mac's load firs
 GitHub stops sending jobs to a runner that stays more than 63 days behind the latest `actions/runner` release, or fewer days after a critical security release. Runners registered through the JIT API come with automatic updates turned off: the configuration GitHub generates carries `DisableUpdate` (seen in `/home/runner/.runner` with runner 2.338). That suits single-use containers, which would otherwise download every update and throw it away. Each jitbox release pins the latest runner image by digest. `jitbox check-update` (also part of `jitbox doctor`) tells you when to upgrade:
 
 ```sh
-git -C path/to/jitbox pull && jitbox stop && jitbox start
+brew upgrade jitbox     # from source: git -C path/to/jitbox pull
+jitbox stop && jitbox start
 ```
 
 ## Matching `ubuntu-latest`
@@ -205,9 +210,6 @@ jobs:
           require-timezone: UTC
           require-case-sensitive: 'true'
 ```
-
-Until v0.1.0 is tagged, use `@main`.
-
 ## Routing between GitHub-hosted runners and jitbox
 
 [examples/route](examples/route) shows one way to send each pull request to the right runner. Sensitive paths and pull requests with a label go to GitHub-hosted runners. Everything goes to jitbox when your hosted minutes run out (one repository variable). It routes for cost and confidence, not for security: keep fork pull requests off your runners with the repository settings ([docs/security.md](docs/security.md)).

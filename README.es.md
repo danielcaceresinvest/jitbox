@@ -39,11 +39,15 @@ Necesitas:
 **1. Instala**
 
 ```sh
+brew install danielcaceresinvest/tap/jitbox
+```
+
+O desde el código fuente:
+
+```sh
 git clone https://github.com/danielcaceresinvest/jitbox.git
 ln -s "$PWD/jitbox/bin/jitbox" /usr/local/bin/jitbox   # o en cualquier carpeta de tu PATH
 ```
-
-La fórmula de Homebrew llegará con la versión v0.1.0.
 
 **2. Apunta a un repositorio privado y comprueba la instalación**
 
@@ -180,7 +184,8 @@ Si un test pasa en GitHub pero da timeout en jitbox, mira primero la carga de tu
 GitHub deja de enviar jobs a un runner que se quede más de 63 días por detrás de la última versión de `actions/runner`, o menos días tras una versión de seguridad crítica. Los runners registrados con la API JIT vienen con la actualización automática apagada: la configuración que genera GitHub lleva `DisableUpdate` (se ve en `/home/runner/.runner` con el runner 2.338). Es lo adecuado para contenedores de un solo uso, que si no descargarían cada actualización y la tirarían. Cada versión de jitbox fija la última imagen del runner por digest. `jitbox check-update` (también incluido en `jitbox doctor`) te indica cuándo actualizar:
 
 ```sh
-git -C ruta/a/jitbox pull && jitbox stop && jitbox start
+brew upgrade jitbox     # desde el código: git -C ruta/a/jitbox pull
+jitbox stop && jitbox start
 ```
 
 ## Equivalencia con `ubuntu-latest`
@@ -205,9 +210,6 @@ jobs:
           require-timezone: UTC
           require-case-sensitive: 'true'
 ```
-
-Hasta que exista el tag v0.1.0, usa `@main`.
-
 ## Enrutamiento entre runners de GitHub y jitbox
 
 [examples/route](examples/route) muestra una forma de enviar cada pull request al runner adecuado. Las rutas sensibles y los pull requests con un label van a runners alojados en GitHub. Todo va a jitbox cuando se agotan tus minutos alojados (una variable de repositorio). Reparte por coste y confianza, no por seguridad: los pull requests de forks se mantienen fuera de tus runners con los ajustes del repositorio ([docs/security.md](docs/security.md)).
