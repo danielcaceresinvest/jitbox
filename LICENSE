@@ -1,16 +1,25 @@
-MIT License
+MIT Non-Commercial License (MIT-NC)
 
 Copyright (c) 2026 Daniel Cáceres Martínez
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish and distribute the Software for non-commercial
+purposes only, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+2. The Software, and any work based on it, may not be used for commercial
+   purposes without the prior written permission of the copyright holder.
+   Commercial purposes are those primarily intended for or directed toward
+   commercial advantage or monetary compensation. They include selling the
+   Software, offering it as part of a paid product or service, and using it in
+   the work of a for-profit company or for a paying client.
+
+Personal projects, study, teaching, research, and testing the Software or
+contributing to it are not commercial purposes.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

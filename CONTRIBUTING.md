@@ -33,4 +33,15 @@ shfmt -i 2 -ci -sr -d bin
 - Add a test for every change of behavior, and a line in [CHANGELOG.md](CHANGELOG.md).
 - If you change `README.md`, change `README.es.md` too, or say in the pull request that the translation is missing.
 
+## License of your contribution
+
+jitbox is under [MIT-NC](LICENSE), a non-commercial license. You keep the copyright of what you write. By opening a pull request, you confirm that you wrote the contribution or have the right to submit it, and you agree that:
+
+- Everyone gets your contribution under the license of jitbox.
+- Daniel Cáceres Martínez, the copyright holder of jitbox, also gets a perpetual, worldwide, non-exclusive, irrevocable and royalty-free license to use, modify, distribute and sublicense your contribution for any purpose, commercial purposes included, and to publish it under other license terms.
+
+If you do not agree, open an issue instead of a pull request.
+
+## Security
+
 Report security problems privately, as [SECURITY.md](SECURITY.md) says.
