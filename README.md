@@ -59,7 +59,7 @@ jitbox doctor
 
 ```console
 $ jitbox doctor
-jitbox 0.1.0 (config file: /Users/you/.config/jitbox/config)
+jitbox 0.1.1 (config file: /Users/you/.config/jitbox/config)
   ok    macOS
   ok    Docker answers: 10 CPUs, 13 GB, aarch64
   ok    CPUs: 4 of 10 for jitbox
@@ -204,7 +204,7 @@ jobs:
       LC_ALL: C.UTF-8
       TZ: UTC
     steps:
-      - uses: danielcaceresinvest/jitbox/env-report@v0.1.0
+      - uses: danielcaceresinvest/jitbox/env-report@v0.1.1
         with:
           require-locale: C.UTF-8
           require-timezone: UTC

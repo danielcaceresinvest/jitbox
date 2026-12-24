@@ -11,7 +11,7 @@
 # Usage: jitbox help. Works with the bash 3.2 that ships with macOS.
 set -euo pipefail
 
-JITBOX_VERSION='0.1.0'
+JITBOX_VERSION='0.1.1'
 MAX_INSTANCES=8
 # If more than this many seconds pass between two looks at the container, the
 # machine slept: the container and its session with GitHub are discarded.
