@@ -139,14 +139,23 @@ brew upgrade jitbox && jitbox stop && jitbox start
 
 La imagen añade lo que `ubuntu-latest` ofrece y la imagen oficial del runner no tiene: `iptables` para la red de Docker, `libatomic1` para Node en arm64, `zstd` (para que `actions/cache` comprima igual), `xz`, el locale `C.UTF-8` y un límite de 65536 archivos abiertos. Lo que sigue siendo distinto, sobre todo la arquitectura de CPU y la versión de Ubuntu, está en [docs/parity.md](docs/parity.md).
 
-Para comparar entornos cuando un job se comporta distinto en GitHub y en jitbox, añade la acción `env-report` como primer paso. Registra el SO, las CPUs, la memoria, el locale, la zona horaria, el sistema de archivos y las versiones de las herramientas, y puede fallar si hay diferencias:
+Para comparar entornos cuando un job se comporta distinto en GitHub y en jitbox, añade la acción `env-report` como primer paso. Registra el SO, las CPUs, la memoria, el locale, la zona horaria, el sistema de archivos y las versiones de las herramientas, y puede fallar si hay diferencias. Las comprobaciones leen las propias variables, y tanto `ubuntu-latest` como jitbox dejan `LC_ALL` y `TZ` sin definir, así que defínelas en el job:
 
 ```yaml
-- uses: danielcaceresinvest/jitbox/env-report@v0.1.0
-  with:
-    require-locale: C.UTF-8
-    require-timezone: UTC
-    require-case-sensitive: 'true'
+jobs:
+  test:
+    runs-on: [self-hosted, jitbox]
+    # env-report comprueba estas variables; no las define.
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      TZ: UTC
+    steps:
+      - uses: danielcaceresinvest/jitbox/env-report@v0.1.0
+        with:
+          require-locale: C.UTF-8
+          require-timezone: UTC
+          require-case-sensitive: 'true'
 ```
 
 ## Enrutamiento entre runners de GitHub y jitbox

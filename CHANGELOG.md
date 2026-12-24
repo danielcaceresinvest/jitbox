@@ -11,5 +11,5 @@ First public version.
 - Serves only private and internal repositories: checked at start, before every runner and every 5 minutes while a runner waits.
 - `JITBOX_SHM_SIZE` for `/dev/shm`.
 - Runner image: `ghcr.io/actions/actions-runner:2.339.0`, pinned by digest, plus `iptables`, `libatomic1`, `zstd`, `xz`, `C.UTF-8` and 65536 open files.
-- `env-report` composite action to log and check the runner environment.
+- `env-report` composite action to log and check the runner environment. Its checks read `LANG`, `LC_ALL` and `TZ` as the job sets them.
 - Routing example between GitHub-hosted runners and jitbox.

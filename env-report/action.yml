@@ -10,11 +10,11 @@ branding:
   color: gray-dark
 inputs:
   require-locale:
-    description: LANG and LC_ALL must equal this (for example C.UTF-8). Empty skips the check.
+    description: LANG and LC_ALL, which the job has to set, must equal this (for example C.UTF-8). Empty skips the check.
     required: false
     default: ''
   require-timezone:
-    description: TZ must equal this (for example UTC). Empty skips the check.
+    description: TZ, which the job has to set, must equal this (for example UTC). Empty skips the check.
     required: false
     default: ''
   require-case-sensitive:

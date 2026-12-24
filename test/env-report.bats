@@ -42,6 +42,15 @@ teardown() {
   [[ "$output" == *"unknown"* ]] || false
 }
 
+@test "an unset required variable says so and how to fix it" {
+  unset LC_ALL TZ
+  LANG=C.UTF-8 JITBOX_REQUIRE_LOCALE=C.UTF-8 JITBOX_REQUIRE_TIMEZONE=UTC run bash "$REPORT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"LC_ALL is unset, expected «C.UTF-8» (set it in the env of the job)"* ]] || false
+  [[ "$output" == *"TZ is unset, expected «UTC»"* ]] || false
+  [[ "$output" != *"LANG is"* ]] || false
+}
+
 @test "a locale requirement checks LANG and LC_ALL" {
   LANG=C.UTF-8 LC_ALL=POSIX JITBOX_REQUIRE_LOCALE=C.UTF-8 run bash "$REPORT"
   [ "$status" -eq 1 ]
