@@ -3,6 +3,7 @@
 ## Unreleased
 
 - License: MIT-NC (non-commercial) instead of MIT. Version 0.1.0 stays under MIT.
+- [CONTRIBUTING.md](CONTRIBUTING.md) states the license terms of a contribution.
 
 ## 0.1.0 (2026-12-24)
 
