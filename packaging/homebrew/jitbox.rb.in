@@ -18,7 +18,7 @@ class Jitbox < Formula
     <<~EOS
       jitbox needs Docker Desktop (or another Docker engine), which Homebrew
       formulae cannot depend on:
-        brew install --cask docker
+        brew install --cask docker-desktop
 
       Then point it at a PRIVATE repository you administer and check the setup:
         mkdir -p ~/.config/jitbox
