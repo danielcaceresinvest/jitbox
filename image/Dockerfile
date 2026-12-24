@@ -9,7 +9,7 @@
 # Pinned by version and by the digest of its multi-architecture index.
 # `jitbox check-update` says when a newer release exists; JITBOX_RUNNER_IMAGE
 # overrides this default at build time.
-ARG RUNNER_IMAGE=ghcr.io/actions/actions-runner:2.339.0@sha256:10b27a808cadac719f97ba54e0aad3f97de2809fae33a9d7c0e7173147952359
+ARG RUNNER_IMAGE=ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
 FROM ${RUNNER_IMAGE}
 
 # Space-separated apt packages your workflows need (JITBOX_EXTRA_PACKAGES),
