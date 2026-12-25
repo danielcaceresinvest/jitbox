@@ -499,6 +499,19 @@ build_image() {
   docker build -q "${args[@]}" -t "$IMAGE" "$ROOT/image" > /dev/null
 }
 
+# Keep Windows awake (idle sleep only) while supervisor $1 lives, from WSL 2.
+# The pipe stays open until $1 exits (even on KILL); EOF lets powershell.exe
+# exit and release the execution state. Windows PowerShell 5.1 parses
+# 0x80000001 as signed Int32, so pass decimal 2147483649
+# (ES_CONTINUOUS | ES_SYSTEM_REQUIRED).
+keep_windows_awake() {
+  local pid="$1" ps_cmd
+  # shellcheck disable=SC2016 # PowerShell code, not bash variables
+  ps_cmd='$sig = "[DllImport(""kernel32.dll"")] public static extern uint SetThreadExecutionState(uint esFlags);"; Add-Type -Namespace Jitbox -Name Power -MemberDefinition $sig; [Jitbox.Power]::SetThreadExecutionState([uint32]2147483649) | Out-Null; [Console]::In.ReadToEnd() | Out-Null'
+  # shellcheck disable=SC2016 # $1 and $2 are expanded by the inner sh
+  nohup sh -c '(tail --pid="$1" -f /dev/null 2> /dev/null || while kill -0 "$1" 2> /dev/null; do sleep 1; done) | powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$2"' _ "$pid" "$ps_cmd" > /dev/null 2>&1 < /dev/null &
+}
+
 cmd_start() {
   local n pid ncpu visibility built=''
   require_repo
@@ -532,10 +545,19 @@ cmd_start() {
     fi
     nohup "$SELF" _loop "$n" "$NAME" >> "$LOG" 2>&1 < /dev/null &
     pid=$!
-    # Keep the Mac awake (idle sleep only) while the supervisor lives.
-    if command -v caffeinate > /dev/null 2>&1; then
-      nohup caffeinate -i -w "$pid" > /dev/null 2>&1 < /dev/null &
-    fi
+    # Keep the machine awake (idle sleep only) while the supervisor lives.
+    case "$(platform)" in
+      macos)
+        if command -v caffeinate > /dev/null 2>&1; then
+          nohup caffeinate -i -w "$pid" > /dev/null 2>&1 < /dev/null &
+        fi
+        ;;
+      wsl2)
+        if command -v powershell.exe > /dev/null 2>&1; then
+          keep_windows_awake "$pid"
+        fi
+        ;;
+    esac
     echo "Instance $n running (PID $pid): CPUs $CPUS, memory $MEMORY, labels $(labels). Log: $LOG"
   done
 }

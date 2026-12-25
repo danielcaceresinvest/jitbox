@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On Windows (WSL 2), keep the PC awake while a supervisor runs via `powershell.exe` and `SetThreadExecutionState`.
+
 ## 0.1.1 (2026-12-24)
 
 - License: MIT-NC (non-commercial) instead of MIT. Version 0.1.0 stays under MIT.

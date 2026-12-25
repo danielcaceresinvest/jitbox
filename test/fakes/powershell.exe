@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Fake powershell.exe for the WSL 2 wake-helper tests: records its arguments
+# and waits for standard input to close, like the real helper.
+printf '%s\n' "$@" > "$FAKE/powershell-args"
+echo $$ > "$FAKE/powershell.pid"
+cat > /dev/null
+: > "$FAKE/powershell-exited"
