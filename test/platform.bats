@@ -115,3 +115,41 @@ start_run() {
   [ "$status" -eq 69 ]
   [[ "$output" == *"Docker service"* ]] || false
 }
+
+@test "run waits for Docker to answer, then starts the supervisor" {
+  : > "$FAKE/docker-down"
+  "$JITBOX" run > "$FAKE/run.out" 2>&1 3>&- &
+  RUN_PID=$!
+  for _ in $(seq 100); do
+    grep -q 'waiting for Docker' "$FAKE/run.out" 2> /dev/null && break
+    sleep 0.05
+  done
+  grep -q 'waiting for Docker' "$FAKE/run.out"
+  rm -f "$FAKE/docker-down"
+  for _ in $(seq 200); do
+    [[ -f "$FAKE/run.pid" ]] && break
+    sleep 0.05
+  done
+  [ -f "$FAKE/run.pid" ]
+  kill -TERM "$RUN_PID"
+  status=0
+  wait "$RUN_PID" || status=$?
+  [ "$status" -eq 0 ]
+  grep -qx 77 "$FAKE/deleted"
+}
+
+@test "run stops cleanly on TERM while waiting for Docker" {
+  : > "$FAKE/docker-down"
+  "$JITBOX" run > "$FAKE/run.out" 2>&1 3>&- &
+  RUN_PID=$!
+  for _ in $(seq 100); do
+    grep -q 'waiting for Docker' "$FAKE/run.out" 2> /dev/null && break
+    sleep 0.05
+  done
+  grep -q 'waiting for Docker' "$FAKE/run.out"
+  kill -TERM "$RUN_PID"
+  status=0
+  wait "$RUN_PID" || status=$?
+  [ "$status" -eq 0 ]
+  [ ! -f "$FAKE/run.pid" ]
+}

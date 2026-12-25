@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `jitbox run` waits for Docker when it is not answering yet, so logon and service tasks survive slow Docker startups.
+- Document starting `jitbox run` at Windows logon with Task Scheduler in [docs/platforms.md](docs/platforms.md).
+
 ## 0.1.1 (2026-12-24)
 
 - License: MIT-NC (non-commercial) instead of MIT. Version 0.1.0 stays under MIT.
