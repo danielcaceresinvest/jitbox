@@ -120,7 +120,7 @@ To stop it, run `jitbox stop`. To try a new machine with a ready-made workflow, 
 |---|---|---|
 | macOS with Docker Desktop | Supported, tested with real jobs on Apple silicon | `jitbox start` |
 | Linux with Docker Engine | Experimental, no real job yet | `jitbox start` |
-| Windows with WSL 2 and Docker Desktop | Experimental, never run on a real PC | `jitbox run` |
+| Windows with WSL 2 and Docker Desktop | Experimental, real jobs on one Windows 11 PC | `jitbox run` |
 
 Jobs are always Linux jobs. [docs/platforms.md](docs/platforms.md) has the setup and the known gaps. **Do you have a Linux or Windows machine? [Help test it](CONTRIBUTING.md).**
 

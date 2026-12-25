@@ -120,7 +120,7 @@ Para detenerlo, ejecuta `jitbox stop`. Para probar una máquina nueva con un wor
 |---|---|---|
 | macOS con Docker Desktop | Soportado, probado con jobs reales en Apple silicon | `jitbox start` |
 | Linux con Docker Engine | Experimental, todavía sin jobs reales | `jitbox start` |
-| Windows con WSL 2 y Docker Desktop | Experimental, nunca probado en un PC real | `jitbox run` |
+| Windows con WSL 2 y Docker Desktop | Experimental, jobs reales en un PC con Windows 11 | `jitbox run` |
 
 Los jobs son siempre de Linux. En [docs/platforms.md](docs/platforms.md) están la instalación y lo que falta. **¿Tienes una máquina con Linux o Windows? [Ayuda a probarlo](CONTRIBUTING.md).**
 
