@@ -39,7 +39,7 @@ Why `jitbox run` and not `jitbox start`: by default, WSL shuts a distro down aft
 Known gaps:
 
 - **Closing the window during a job.** jitbox stops the container and removes the runner, but WSL may shut the distro down before a busy job has stopped. The next `jitbox run` removes a container left behind. Press Ctrl-C and wait for it to finish instead.
-- **Sleep.** jitbox notices that the machine slept because the clock jumps. The clock of WSL can stay behind after Windows wakes up, so jitbox may not notice. If a runner looks stuck after sleep, press Ctrl-C and run `jitbox run` again.
+- **Sleep.** jitbox notices that the machine slept because the clock jumps. On one Windows 11 PC it did, in two S3 sleeps of about 5 minutes: the clock of WSL was right again within seconds of waking up, and the new runner took a job ([report](https://github.com/danielcaceresinvest/jitbox/issues/3)). Modern Standby (S0), hibernation, longer sleeps and sleep during a job are untested. If the clock of WSL stays behind, jitbox may not notice. If a runner looks stuck after sleep, press Ctrl-C and run `jitbox run` again.
 - Nothing keeps Windows awake while a job runs.
 - jitbox does not start on its own with Windows.
 - There are no Windows jobs: `runs-on: windows-latest` stays on GitHub.
