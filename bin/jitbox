@@ -272,7 +272,7 @@ supervisor_pid() {
 
 # The containers of the current instance, running or not.
 our_containers() {
-  docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}}' | grep -E "$OURS" || :
+  docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}}' 2> /dev/null | grep -E "$OURS" || :
 }
 
 # Removes from GitHub a runner that never took its job. One that did is gone
@@ -614,7 +614,20 @@ cmd_run() {
   done
   RUN_PICKED="$picked"
   RUN_TAIL=''
+  RUN_STARTED=''
   trap on_run_end INT TERM HUP
+  # Service managers and Windows logon tasks often start before Docker is up.
+  if ! docker info > /dev/null 2>&1; then
+    log "waiting for Docker... $(docker_hint)"
+    until docker info > /dev/null 2>&1; do
+      pause 5
+    done
+    [[ -n "$LABELS" ]] || {
+      ARCH=''
+      default_arch > /dev/null
+    }
+  fi
+  RUN_STARTED=1
   cmd_start "${1:-}"
   # The supervisors create their logs in the background: make sure they exist.
   for n in "${files[@]}"; do : >> "$n"; done
@@ -637,7 +650,9 @@ on_run_end() {
   local n
   trap '' INT TERM HUP
   [[ -z "$RUN_TAIL" ]] || kill "$RUN_TAIL" 2> /dev/null || :
-  for n in $RUN_PICKED; do cmd_stop "$n" || :; done
+  if [[ -n "$RUN_STARTED" ]]; then
+    for n in $RUN_PICKED; do cmd_stop "$n" || :; done
+  fi
   exit 0
 }
 

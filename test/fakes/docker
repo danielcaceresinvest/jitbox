@@ -6,7 +6,7 @@
 echo "docker $*" >> "$FAKE/calls"
 case "$1" in
   info)
-    [[ -z "${FAKE_DOCKER_DOWN:-}" ]] || exit 1
+    [[ -z "${FAKE_DOCKER_DOWN:-}" && ! -f "$FAKE/docker-down" ]] || exit 1
     case "${3:-}" in
       '{{.NCPU}}') echo "${FAKE_NCPU:-10}" ;;
       '{{.MemTotal}}') echo "${FAKE_MEM:-15000000000}" ;;

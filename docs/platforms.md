@@ -36,10 +36,38 @@ jitbox runs inside a WSL 2 distro, such as Ubuntu, and uses Docker Desktop.
 
 Why `jitbox run` and not `jitbox start`: by default, WSL shuts a distro down after about 15 seconds idle (`instanceIdleTimeout` in [`.wslconfig`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)), and background processes may not count as activity. In the one test so far, `jitbox start` was still alive after 5 minutes with every window closed, probably because Docker Desktop keeps a process open in the distro. Do not count on it: it may depend on your setup.
 
+### Starting with Windows
+
+To start jitbox automatically when you sign in to Windows, register a Task Scheduler task in PowerShell (administrator privileges are not required). `jitbox run` waits until Docker Desktop is ready before starting the supervisor.
+
+```powershell
+$distro = 'Ubuntu'
+$jitbox = '/home/<user>/jitbox/bin/jitbox'
+
+$action   = New-ScheduledTaskAction -Execute 'wsl.exe' -Argument "-d $distro -- /bin/bash -lc `"$jitbox run`""
+$trigger  = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$settings = New-ScheduledTaskSettingsSet `
+  -AllowStartIfOnBatteries `
+  -DontStopIfGoingOnBatteries `
+  -ExecutionTimeLimit ([TimeSpan]::Zero) `
+  -StartWhenAvailable
+
+Register-ScheduledTask -TaskName 'jitbox' -Action $action -Trigger $trigger -Settings $settings `
+  -Description 'Run jitbox ephemeral GitHub Actions runner in WSL 2'
+```
+
+The task opens a Windows Terminal or console window at logon. Closing that window stops jitbox.
+
+To remove it:
+
+```powershell
+Stop-ScheduledTask -TaskName 'jitbox' -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'jitbox' -Confirm:$false
+```
+
 Known gaps:
 
 - **Closing the window during a job.** jitbox stops the container and removes the runner, but WSL may shut the distro down before a busy job has stopped. The next `jitbox run` removes a container left behind. Press Ctrl-C and wait for it to finish instead.
 - **Sleep.** jitbox notices that the machine slept because the clock jumps. The clock of WSL can stay behind after Windows wakes up, so jitbox may not notice. If a runner looks stuck after sleep, press Ctrl-C and run `jitbox run` again.
 - Nothing keeps Windows awake while a job runs.
-- jitbox does not start on its own with Windows.
 - There are no Windows jobs: `runs-on: windows-latest` stays on GitHub.
