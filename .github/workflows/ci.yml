@@ -42,7 +42,10 @@ jobs:
     # jitbox must run on the bash 3.2 that ships with macOS. macOS minutes
     # count ten times in private repositories, so this job waits until the
     # repository is public; run `bats test/` on a Mac meanwhile.
-    if: ${{ !github.event.repository.private }}
+    # Pull requests skip it: GitHub often has no macOS runner free and cancels
+    # the job after 15 minutes, which shows as a failure. Before merging a
+    # change to code, run JITBOX_TEST_BASH=/bin/bash bats test/ on a Mac.
+    if: ${{ !github.event.repository.private && github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
