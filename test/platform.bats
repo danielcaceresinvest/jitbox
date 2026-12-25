@@ -115,3 +115,34 @@ start_run() {
   [ "$status" -eq 69 ]
   [[ "$output" == *"Docker service"* ]] || false
 }
+
+@test "start on WSL 2 launches the Windows wake helper; Linux does not" {
+  cp "$FAKE/nohup" "$BATS_TEST_DIRNAME/fakes/powershell.exe" "$FAKE/bin/"
+  on_kernel "$WSL2"
+  run "$JITBOX" start
+  [ "$status" -eq 0 ]
+  grep -q 'powershell.exe' "$FAKE/nohup-calls"
+  grep -q 'SetThreadExecutionState' "$FAKE/nohup-calls"
+  grep -q '2147483649' "$FAKE/nohup-calls"
+  : > "$FAKE/nohup-calls"
+  on_kernel 6.8.0-49-generic
+  run "$JITBOX" start
+  [ "$status" -eq 0 ]
+  run ! grep -q 'powershell.exe' "$FAKE/nohup-calls"
+}
+
+@test "WSL 2 wake helper exits when the supervisor stops" {
+  cp "$BATS_TEST_DIRNAME/fakes/powershell.exe" "$FAKE/bin/"
+  on_kernel "$WSL2"
+  start_run
+  wait_for powershell.pid
+  grep -qx -- '-WindowStyle' "$FAKE/powershell-args"
+  grep -q 'SetThreadExecutionState' "$FAKE/powershell-args"
+  grep -q '2147483649' "$FAKE/powershell-args"
+  kill -0 "$(cat "$FAKE/powershell.pid")"
+  kill -TERM "$RUN_PID"
+  status=0
+  wait "$RUN_PID" || status=$?
+  [ "$status" -eq 0 ]
+  wait_for powershell-exited
+}

@@ -40,6 +40,6 @@ Known gaps:
 
 - **Closing the window during a job.** jitbox stops the container and removes the runner, but WSL may shut the distro down before a busy job has stopped. The next `jitbox run` removes a container left behind. Press Ctrl-C and wait for it to finish instead.
 - **Sleep.** jitbox notices that the machine slept because the clock jumps. The clock of WSL can stay behind after Windows wakes up, so jitbox may not notice. If a runner looks stuck after sleep, press Ctrl-C and run `jitbox run` again.
-- Nothing keeps Windows awake while a job runs.
+- **Keeping Windows awake under `jitbox start`.** `jitbox run` keeps Windows awake via `powershell.exe` while its window stays open. With `jitbox start`, closing the WSL window closes WSL interop and ends the wake helper.
 - jitbox does not start on its own with Windows.
 - There are no Windows jobs: `runs-on: windows-latest` stays on GitHub.
